@@ -15,6 +15,7 @@ type NICCounter struct {
 }
 
 type persistedState struct {
+	NodeID         int64                      `json:"node_id,omitempty"`
 	Epoch          string                     `json:"epoch"`
 	Config         *model.SignedConfig        `json:"config,omitempty"`
 	Ledger         []model.CounterEntry       `json:"ledger,omitempty"`

@@ -36,15 +36,22 @@ systemctl enable --now alloy-controller
 
 ### 一句话部署（推荐）
 
-在 Controller 的数据库/设置中取得 `cluster_secret`（或从节点“配置”弹窗复制），在新 VPS 上以 root 执行：
+只需要 Controller 的 `cluster_secret`，在新 VPS 上以 root 执行：
 
 ```bash
 curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
-  sudo ALLOY_CONTROLLER=http://<controller>:8081 ALLOY_CLUSTER_SECRET=<cluster_secret> \
-  bash -s -- --name node-tokyo-1 --reality-sni www.microsoft.com --shadowtls-sni www.cloudflare.com
+  sudo ALLOY_CLUSTER_SECRET=<cluster_secret> bash -s --
 ```
 
-脚本会安装基础组件和 `alloy-agent`，调用 `POST /api/node/enroll`（使用 `X-Alloy-Cluster-Secret` 认证），由 Controller 创建节点记录并生成该 VPS 独立的 `api_token`，然后写入 `/etc/alloy/agent.json` 并启动服务。可选参数见脚本 `--help`：`--public-host`、`--public-port`、`--api-url`、`--listen`、`--skip-base`、`--force`。
+脚本会：
+
+- 安装 haproxy / Xray / shadow-tls 基础组件和 `alloy-agent`；
+- 在节点本地生成该 VPS 独立的 `api_token`；
+- 写入 `/etc/alloy/agent.json` 并启动 Agent 等待 Controller 连接。
+
+之后在 Controller 面板“节点”里添加这台 VPS（公网地址、端口、Reality/ShadowTLS SNI；API 地址默认 `http://<公网地址>:8848`）。Controller 轮询时会使用 `cluster_secret` 认证并带上分配的 `node_id`，节点首次接受后持久化 `node_id`，同时在健康响应中返回本地生成的 `api_token` 供 Controller 保存；随后 Controller 自动下发签名配置和静态文件，无需再手工复制任何 token。
+
+可选参数：`--listen 0.0.0.0:8848`、`--skip-base`、`--force`（重新生成 agent.json 与 api_token，重装时使用新的 `cluster_secret`）。
 
 ### 手动部署
 

@@ -150,17 +150,14 @@ func LoadConfig(path string) (Config, error) {
 }
 
 func (c *Config) Validate() error {
-	if c.NodeID <= 0 {
-		return fmt.Errorf("node_id is required")
-	}
-	if c.APIToken == "" {
-		return fmt.Errorf("api_token is required")
-	}
 	if c.ClusterSecret == "" {
 		return fmt.Errorf("cluster_secret is required")
 	}
 	if c.Listen == "" {
 		return fmt.Errorf("listen is required")
 	}
+	// NodeID may be empty when the node waits for the Controller to connect and
+	// assign it. APIToken is generated locally at install time; the Controller
+	// learns it via the authenticated health response.
 	return nil
 }

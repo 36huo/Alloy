@@ -72,14 +72,13 @@ go test ./internal/xrayapi -v -run TestReal
 
 ## 新 VPS 一句话部署
 
-先在 Controller 面板或数据库拿到 `cluster_secret`，然后在新 VPS（Ubuntu、root）执行：
+只需要 `cluster_secret`，在新 VPS（Ubuntu、root）执行：
 
 ```bash
 curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
-  sudo ALLOY_CONTROLLER=http://<controller>:8081 ALLOY_CLUSTER_SECRET=<cluster_secret> \
-  bash -s -- --name node-tokyo-1 --reality-sni www.microsoft.com --shadowtls-sni www.cloudflare.com
+  sudo ALLOY_CLUSTER_SECRET=<cluster_secret> bash -s --
 ```
 
-脚本会自动安装 haproxy / Xray / shadow-tls / alloy-agent，向 Controller 注册节点并生成该 VPS 独立的 `node_id` 和 `api_token`，写入 `/etc/alloy/agent.json`，然后启动 Agent。之后 Controller 会自动下发静态配置。
+脚本会安装 haproxy / Xray / shadow-tls / alloy-agent，在节点本地生成该 VPS 专属的 `api_token`，写入 `/etc/alloy/agent.json` 并启动 Agent 等待 Controller 连接。之后在 Controller 面板“节点”中添加这台 VPS（填公网地址、Reality/ShadowTLS SNI，API 地址默认 `http://<公网地址>:8848`），Controller 会主动连接节点，分配 `node_id`，自动获取节点生成的 `api_token`，并下发用户配置和静态配置。
 
 部署说明见 [docs/DEPLOY.md](docs/DEPLOY.md)。

@@ -124,6 +124,19 @@ func (a *Agent) Addr() string {
 	return a.listenAddr
 }
 
+func (a *Agent) nodeIDLocked() int64 {
+	if a.cfg.NodeID > 0 {
+		return a.cfg.NodeID
+	}
+	return a.st.NodeID
+}
+
+func (a *Agent) nodeID() int64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.nodeIDLocked()
+}
+
 func (a *Agent) logThrottled(key string, dur time.Duration, format string, args ...any) {
 	a.logMu.Lock()
 	defer a.logMu.Unlock()
@@ -182,7 +195,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 	}()
 	a.persist()
-	log.Printf("agent: node_id=%d listening=%s xray_api=%s mock=%v sync=%s stats=%s", a.cfg.NodeID, ln.Addr(), a.cfg.XrayAPI, a.cfg.Mock, a.cfg.SyncInterval, a.cfg.StatsInterval)
+	log.Printf("agent: node_id=%d listening=%s xray_api=%s mock=%v sync=%s stats=%s", a.nodeID(), ln.Addr(), a.cfg.XrayAPI, a.cfg.Mock, a.cfg.SyncInterval, a.cfg.StatsInterval)
 
 	a.updateNICGuard(ctx)
 	a.reconcile(ctx)
@@ -227,11 +240,52 @@ func (a *Agent) routes() http.Handler {
 
 func (a *Agent) authNode(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		auth := r.Header.Get("Authorization")
-		token := strings.TrimPrefix(auth, "Bearer ")
-		if !strings.HasPrefix(auth, "Bearer ") || subtle.ConstantTimeCompare([]byte(token), []byte(a.cfg.APIToken)) != 1 {
+		ok := false
+		if a.cfg.APIToken != "" {
+			auth := r.Header.Get("Authorization")
+			token := strings.TrimPrefix(auth, "Bearer ")
+			if strings.HasPrefix(auth, "Bearer ") && subtle.ConstantTimeCompare([]byte(token), []byte(a.cfg.APIToken)) == 1 {
+				ok = true
+			}
+		}
+		if !ok {
+			sec := r.Header.Get("X-Alloy-Cluster-Secret")
+			if sec != "" && subtle.ConstantTimeCompare([]byte(sec), []byte(a.cfg.ClusterSecret)) == 1 {
+				ok = true
+			}
+		}
+		if !ok {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
 			return
+		}
+		var headerID int64
+		if hid := strings.TrimSpace(r.Header.Get("X-Alloy-Node-ID")); hid != "" {
+			if v, err := strconv.ParseInt(hid, 10, 64); err == nil && v > 0 {
+				headerID = v
+			}
+		}
+		a.mu.Lock()
+		cur := a.nodeIDLocked()
+		if headerID > 0 {
+			if cur > 0 && cur != headerID {
+				a.mu.Unlock()
+				writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "node id mismatch"})
+				return
+			}
+			if cur == 0 {
+				a.st.NodeID = headerID
+				a.mu.Unlock()
+				a.persist()
+			} else {
+				a.mu.Unlock()
+			}
+		} else {
+			if cur == 0 {
+				a.mu.Unlock()
+				writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "missing node id"})
+				return
+			}
+			a.mu.Unlock()
 		}
 		next(w, r)
 	}
@@ -325,14 +379,14 @@ func (a *Agent) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if a.cfgPayload != nil {
 		cfgVer = a.cfgPayload.Version
 	}
-	policy := policyForNode(a.cfgPayload, a.cfg.NodeID)
+	policy := policyForNode(a.cfgPayload, a.nodeIDLocked())
 	peers := make([]model.PeerSyncStatus, 0, len(a.syncStatus))
 	for _, ps := range a.syncStatus {
 		peers = append(peers, ps)
 	}
 	sort.Slice(peers, func(i, j int) bool { return peers[i].NodeID < peers[j].NodeID })
 	hb := model.Health{
-		NodeID:               a.cfg.NodeID,
+		NodeID:               a.nodeIDLocked(),
 		Version:              a.cfg.Version,
 		ConfigVersion:        cfgVer,
 		XrayOK:               a.lastXrayOK,
@@ -353,6 +407,7 @@ func (a *Agent) handleHealth(w http.ResponseWriter, r *http.Request) {
 		ProviderCounted:      countedBytes(policy.ProviderCountMode, a.st.NodeQuotaRx, a.st.NodeQuotaTx),
 		ProviderQuotaBytes:   policy.ProviderQuotaBytes,
 		ProviderDrainPercent: policy.ProviderDrainPercent,
+		APIToken:             a.cfg.APIToken,
 		LedgerEntries:        ledgerEntries,
 		LedgerDigest:         ledgerDigest,
 		SyncPeers:            peers,
@@ -381,7 +436,7 @@ func (a *Agent) handleUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Unlock()
 	writeJSON(w, http.StatusOK, model.UsageResponse{
-		NodeID:        a.cfg.NodeID,
+		NodeID:        a.nodeID(),
 		ConfigVersion: ver,
 		Ledger:        a.ledger.Snapshot(),
 	})
@@ -464,7 +519,7 @@ func (a *Agent) handleSync(w http.ResponseWriter, r *http.Request) {
 	}
 	sc, version := a.configSnapshot()
 	writeJSON(w, http.StatusOK, model.SyncResponse{
-		NodeID:        a.cfg.NodeID,
+		NodeID:        a.nodeID(),
 		Ledger:        a.ledger.Snapshot(),
 		Config:        sc,
 		ConfigVersion: version,
@@ -755,7 +810,7 @@ func (a *Agent) collectStats(ctx context.Context) {
 	a.mu.Lock()
 	cfg := a.cfgPayload
 	epoch := a.st.Epoch
-	billingFactor := policyForNode(cfg, a.cfg.NodeID).EffectiveUserBillingFactor()
+	billingFactor := policyForNode(cfg, a.nodeIDLocked()).EffectiveUserBillingFactor()
 	if a.st.StatsInit && a.st.LastUptime > 0 && sys.Uptime < a.st.LastUptime {
 		a.st.LastStats = map[string]model.UserUsage{}
 	}
@@ -800,7 +855,7 @@ func (a *Agent) collectStats(ctx context.Context) {
 						start, _ := model.CycleBounds(now, effReset, loc)
 						billedUp := applyBillingFactor(up, billingFactor)
 						billedDown := applyBillingFactor(down, billingFactor)
-						a.ledger.AddDelta(a.cfg.NodeID, epoch, uid, model.CycleKey(start), proto, billedUp, billedDown)
+						a.ledger.AddDelta(a.nodeIDLocked(), epoch, uid, model.CycleKey(start), proto, billedUp, billedDown)
 						changed = true
 					}
 				}
@@ -826,7 +881,7 @@ func (a *Agent) updateNICGuard(ctx context.Context) {
 	now := time.Now()
 	a.mu.Lock()
 	cfg := a.cfgPayload
-	policy := policyForNode(cfg, a.cfg.NodeID)
+	policy := policyForNode(cfg, a.nodeIDLocked())
 	defaultReset, loc := settingsFor(cfg)
 
 	var dRx, dTx uint64
@@ -904,12 +959,16 @@ func (a *Agent) syncPeers(ctx context.Context) {
 	}
 	snap := a.ledger.Snapshot()
 	merged := false
+	selfID := a.nodeID()
+	if selfID == 0 {
+		return
+	}
 	for _, peer := range cfg.Nodes {
-		if peer.ID == a.cfg.NodeID || strings.TrimSpace(peer.APIURL) == "" {
+		if peer.ID == selfID || strings.TrimSpace(peer.APIURL) == "" {
 			continue
 		}
 		url := strings.TrimRight(peer.APIURL, "/") + "/v1/sync"
-		body, _ := json.Marshal(model.SyncRequest{NodeID: a.cfg.NodeID, Ledger: snap, Config: sc})
+		body, _ := json.Marshal(model.SyncRequest{NodeID: selfID, Ledger: snap, Config: sc})
 		a.updatePeerStatus(peer, func(ps *model.PeerSyncStatus) { ps.LastAttempt = time.Now().Unix() })
 		reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(body))

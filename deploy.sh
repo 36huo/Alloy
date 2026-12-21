@@ -1,53 +1,42 @@
 #!/usr/bin/env bash
 # Alloy 新 VPS 一句话部署脚本（Ubuntu / root）。
-# 会安装 haproxy、Xray、shadow-tls、alloy-agent，并通过 Controller 注册节点，
-# 由 Controller 生成该 VPS 独立的 node_id 与 api_token。
+# 只需要提供 cluster_secret：
+#   - 自动安装 haproxy / Xray / shadow-tls / alloy-agent；
+#   - 在节点本地生成该 VPS 专属 api_token；
+#   - 写入 /etc/alloy/agent.json 并启动 Agent 等待 Controller 连接；
+#   - 之后在 Controller 面板添加节点（填公网地址、SNI 等），Controller 会主动连接并下发全部配置。
 #
 # 示例：
 #   curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
-#     sudo ALLOY_CONTROLLER=http://controller:8081 ALLOY_CLUSTER_SECRET=xxxx bash -s -- \
-#     --name node-tokyo-1 --reality-sni www.microsoft.com --shadowtls-sni www.cloudflare.com
-#
-# 也可以用参数传：
-#   sudo bash deploy.sh --controller http://... --cluster-secret ... [--name ...]
+#     sudo ALLOY_CLUSTER_SECRET=<cluster_secret> bash -s --
 set -euo pipefail
 
 REPO_RAW_BASE="${ALLOY_RAW_BASE:-https://raw.githubusercontent.com/36huo/Alloy/main}"
 RELEASE_BASE="${ALLOY_RELEASE_BASE:-https://github.com/36huo/Alloy/releases/latest/download}"
 
-CONTROLLER="${ALLOY_CONTROLLER:-}"
 CLUSTER_SECRET="${ALLOY_CLUSTER_SECRET:-}"
-NODE_NAME=""
-HOSTNAME_VAL=""
-PUBLIC_HOST=""
-PUBLIC_PORT="443"
-REALITY_SNI="www.microsoft.com"
-SHADOWTLS_SNI="www.cloudflare.com"
-API_URL=""
 LISTEN="0.0.0.0:8848"
 AGENT_URL=""
+BASE_SCRIPT_URL=""
 SKIP_BASE=0
 FORCE=0
 
 usage() {
   cat <<'USAGE'
-Alloy node deploy
+Alloy node deploy (wait mode)
 
 Options / environment:
-  --controller URL          Controller URL (or ALLOY_CONTROLLER), required
   --cluster-secret SECRET   Cluster secret (or ALLOY_CLUSTER_SECRET), required
-  --name NAME               Node display name (default: hostname)
-  --hostname NAME           Hostname sent to Controller
-  --public-host HOST        Public IP/domain (default: source IP seen by Controller)
-  --public-port PORT        Public proxy port (default: 443)
-  --reality-sni DOMAIN      Reality SNI (default: www.microsoft.com)
-  --shadowtls-sni DOMAIN    ShadowTLS SNI (default: www.cloudflare.com)
-  --api-url URL             Agent API URL stored in Controller
   --listen ADDR             Agent API listen address (default: 0.0.0.0:8848)
   --agent-url URL           Override alloy-agent download URL
+  --base-script-url URL     Override ubuntu-install-base.sh URL
   --skip-base               Skip base stack install
-  --force                   Re-enroll even if /etc/alloy/agent.json exists
+  --force                   Rewrite /etc/alloy/agent.json even if it exists
   -h, --help                Show this help
+
+Examples:
+  ALLOY_CLUSTER_SECRET=xxxx sudo -E bash deploy.sh
+  sudo bash deploy.sh --cluster-secret xxxx
 USAGE
 }
 
@@ -55,17 +44,10 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --controller) CONTROLLER="${2:-}"; shift 2 ;;
     --cluster-secret) CLUSTER_SECRET="${2:-}"; shift 2 ;;
-    --name) NODE_NAME="${2:-}"; shift 2 ;;
-    --hostname) HOSTNAME_VAL="${2:-}"; shift 2 ;;
-    --public-host) PUBLIC_HOST="${2:-}"; shift 2 ;;
-    --public-port) PUBLIC_PORT="${2:-443}"; shift 2 ;;
-    --reality-sni) REALITY_SNI="${2:-}"; shift 2 ;;
-    --shadowtls-sni) SHADOWTLS_SNI="${2:-}"; shift 2 ;;
-    --api-url) API_URL="${2:-}"; shift 2 ;;
     --listen) LISTEN="${2:-}"; shift 2 ;;
     --agent-url) AGENT_URL="${2:-}"; shift 2 ;;
+    --base-script-url) BASE_SCRIPT_URL="${2:-}"; shift 2 ;;
     --skip-base) SKIP_BASE=1; shift ;;
     --force) FORCE=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -74,10 +56,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ "$(id -u)" -eq 0 ]] || die "please run as root (sudo)"
-[[ -n "$CONTROLLER" ]] || die "controller URL required (--controller or ALLOY_CONTROLLER)"
-[[ -n "$CLUSTER_SECRET" ]] || die "cluster secret required (--cluster-secret or ALLOY_CLUSTER_SECRET)"
-CONTROLLER="${CONTROLLER%/}"
-[[ "$CONTROLLER" =~ ^https?:// ]] || die "controller must start with http:// or https://"
+[[ -n "$CLUSTER_SECRET" ]] || die "cluster_secret required (--cluster-secret or ALLOY_CLUSTER_SECRET)"
 
 export DEBIAN_FRONTEND=noninteractive
 TMPDIR="$(mktemp -d)"
@@ -93,6 +72,9 @@ if [[ "$SKIP_BASE" -eq 0 ]]; then
      ! command -v haproxy >/dev/null 2>&1 || [[ ! -f /etc/systemd/system/xray.service ]] || \
      [[ ! -f /etc/systemd/system/shadowtls.service ]]; then
     echo "[deploy] installing base stack (haproxy / xray / shadow-tls)..."
+    if [[ -z "$BASE_SCRIPT_URL" ]]; then
+      BASE_SCRIPT_URL="$RELEASE_BASE/ubuntu-install-base.sh"
+    fi
     if ! curl -fsSL --retry 3 "$BASE_SCRIPT_URL" -o "$TMPDIR/ubuntu-install-base.sh" 2>/dev/null; then
       curl -fsSL --retry 3 "$REPO_RAW_BASE/deploy/ubuntu-install-base.sh" -o "$TMPDIR/ubuntu-install-base.sh"
     fi
@@ -116,43 +98,38 @@ install -m 0755 "$TMPDIR/alloy-agent" /usr/local/bin/alloy-agent
 install -d -m 0755 /etc/alloy /var/lib/alloy
 
 if [[ -s /etc/alloy/agent.json && "$FORCE" -eq 0 ]]; then
-  echo "[deploy] /etc/alloy/agent.json exists, skipping enrollment (use --force to re-enroll)"
+  echo "[deploy] /etc/alloy/agent.json exists, keeping existing config (use --force to regenerate)"
 else
-  ENROLL_PAYLOAD="$(NODE_NAME="$NODE_NAME" HOSTNAME_VAL="${HOSTNAME_VAL:-$(hostname)}" \
-    PUBLIC_HOST="$PUBLIC_HOST" PUBLIC_PORT="$PUBLIC_PORT" REALITY_SNI="$REALITY_SNI" \
-    SHADOWTLS_SNI="$SHADOWTLS_SNI" API_URL="$API_URL" python3 - <<'PY'
-import json, os
-print(json.dumps({
-    "name": os.environ.get("NODE_NAME", ""),
-    "hostname": os.environ.get("HOSTNAME_VAL", ""),
-    "public_host": os.environ.get("PUBLIC_HOST", ""),
-    "public_port": int(os.environ.get("PUBLIC_PORT", "443") or "443"),
-    "reality_sni": os.environ.get("REALITY_SNI", ""),
-    "shadowtls_sni": os.environ.get("SHADOWTLS_SNI", ""),
-    "api_url": os.environ.get("API_URL", ""),
-}))
+  API_TOKEN="$(python3 - <<'PY'
+import secrets
+print(secrets.token_urlsafe(32))
 PY
 )"
-  echo "[deploy] enrolling node with controller..."
-  CODE="$(curl -sS -o "$TMPDIR/enroll.json" -w '%{http_code}' -X POST "$CONTROLLER/api/node/enroll" \
-    -H 'Content-Type: application/json' \
-    -H "X-Alloy-Cluster-Secret: $CLUSTER_SECRET" \
-    --data-binary "$ENROLL_PAYLOAD")"
-  if [[ "$CODE" != "200" ]]; then
-    cat "$TMPDIR/enroll.json" >&2 2>/dev/null || true
-    die "enrollment failed (HTTP $CODE)"
-  fi
-  python3 - "$TMPDIR/enroll.json" /etc/alloy/agent.json "$LISTEN" <<'PY'
+  python3 - "/etc/alloy/agent.json" "$CLUSTER_SECRET" "$API_TOKEN" "$LISTEN" <<'PY'
 import json, sys
-resp = json.load(open(sys.argv[1]))
-cfg = resp["agent_config"]
-if sys.argv[3]:
-    cfg["listen"] = sys.argv[3]
-with open(sys.argv[2], "w") as f:
+cfg = {
+    "cluster_secret": sys.argv[2],
+    "api_token": sys.argv[3],
+    "listen": sys.argv[4] or "0.0.0.0:8848",
+    "state_dir": "/var/lib/alloy",
+    "xray_api": "127.0.0.1:10085",
+    "reconcile_interval": "5s",
+    "stats_interval": "30s",
+    "sync_interval": "10s",
+    "manage_static": True,
+    "xray_config_path": "/usr/local/etc/xray/config.json",
+    "haproxy_config_path": "/etc/haproxy/haproxy.cfg",
+    "shadowtls_args_path": "/etc/alloy/shadowtls.args",
+    "xray_service": "xray",
+    "haproxy_service": "haproxy",
+    "shadowtls_service": "shadowtls",
+    "mock": False,
+    "mock_traffic": False,
+}
+with open(sys.argv[1], "w") as f:
     json.dump(cfg, f, indent=2)
     f.write("\n")
-node = resp.get("node", {})
-print(f"[deploy] enrolled node id={node.get('id')} name={node.get('name')} api_token={resp.get('token','')}")
+print("[deploy] generated local api_token: " + sys.argv[3])
 PY
   chmod 0600 /etc/alloy/agent.json
 fi
@@ -181,4 +158,6 @@ sleep 2
 systemctl --no-pager --lines=0 status alloy-agent || true
 echo
 echo "[deploy] done. alloy-agent: $(systemctl is-active alloy-agent || true)"
-echo "[deploy] Controller will push Xray/HAProxy/shadow-tls configs automatically. Watch: journalctl -u alloy-agent -f"
+echo "[deploy] waiting for Controller: add this VPS in the Controller panel"
+echo "         (API URL defaults to http://<public-ip>:8848; Controller connects using cluster_secret)."
+echo "[deploy] watch logs: journalctl -u alloy-agent -f"
