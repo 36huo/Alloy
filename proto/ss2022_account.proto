@@ -1,0 +1,8 @@
+syntax = "proto3";
+
+package xray.proxy.shadowsocks_2022;
+option go_package = "alloy/internal/pb/ss2022";
+
+message Account {
+  string key = 1;
+}

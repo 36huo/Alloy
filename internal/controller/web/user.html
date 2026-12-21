@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alloy — 用户中心</title>
+<style>
+:root{
+  --bg:#eef2f0; --surface:#ffffff; --ink:#14211e; --muted:#62726d; --line:#d5dfdb;
+  --accent:#0d6e63; --accent-dark:#08524a; --accent-soft:#e2f0ed;
+  --warn:#9a5a12; --warn-soft:#fbefdd; --danger:#b23a2e; --danger-soft:#fbe8e5;
+  --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:"IBM Plex Sans","Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.5}
+button,input{font:inherit;color:inherit}
+.hidden{display:none!important}
+.login-wrap{min-height:100vh;display:grid;place-items:center;padding:24px}
+.login-box{width:100%;max-width:360px;background:var(--surface);border:1px solid var(--line);border-top:4px solid var(--accent);padding:32px}
+.brand-mark{font-size:26px;font-weight:700;letter-spacing:-.02em;margin:0 0 2px}
+.brand-sub{color:var(--muted);margin:0 0 24px;font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+.field{display:flex;flex-direction:column;gap:5px;margin-bottom:14px}
+.field label{font-size:12px;color:var(--muted)}
+.field input{border:1px solid var(--line);background:#fff;padding:8px 10px;border-radius:3px;outline:none;width:100%}
+.field input:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid transparent;border-radius:3px;padding:7px 13px;cursor:pointer;background:var(--accent);color:#fff;font-weight:600;font-size:13px}
+.btn:hover{background:var(--accent-dark)}
+.btn.secondary{background:#fff;color:var(--ink);border-color:var(--line)}
+.btn.secondary:hover{background:#f4f8f7}
+.btn.small{padding:5px 10px;font-size:12px;font-weight:500}
+.btn.block{width:100%}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.shell{max-width:980px;margin:0 auto;padding:26px 20px 48px}
+.topbar{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:22px}
+.topbar h1{font-size:20px;margin:0}
+.topbar .right{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--muted)}
+.link-btn{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font-size:12px}
+.panel{background:var(--surface);border:1px solid var(--line);padding:18px 20px;margin-bottom:16px}
+.panel h2{font-size:14px;margin:0 0 12px}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:12px}
+.stat .num{font-family:var(--mono);font-size:20px;font-weight:600;letter-spacing:-.03em}
+.stat .lbl{font-size:12px;color:var(--muted)}
+.bar{height:6px;background:#e8eeec;border-radius:2px;overflow:hidden;margin:10px 0 4px}
+.bar>i{display:block;height:100%;background:var(--accent)}
+.bar>i.warn{background:#c28532}.bar>i.bad{background:var(--danger)}
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:2px 8px;border-radius:10px;background:#eef3f2;color:var(--muted);white-space:nowrap}
+.badge.ok{background:var(--accent-soft);color:var(--accent-dark)}
+.badge.warn{background:var(--warn-soft);color:var(--warn)}
+.badge.bad{background:var(--danger-soft);color:var(--danger)}
+.muted{color:var(--muted)} .small{font-size:12px} .mono{font-family:var(--mono);font-size:12px}
+.sub-url{background:#0f1d1a;color:#d7e6e2;padding:10px 12px;font-family:var(--mono);font-size:11px;word-break:break-all;border-radius:3px;margin:4px 0 10px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.countdown{font-family:var(--mono);font-weight:600;color:var(--accent-dark)}
+.countdown.expired{color:var(--danger)}
+table{border-collapse:collapse;width:100%}
+th{font-size:11px;color:var(--muted);font-weight:600;text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);background:#f8faf9;white-space:nowrap}
+td{padding:9px 10px;border-bottom:1px solid #e8eeec;vertical-align:middle}
+tr:last-child td{border-bottom:0}
+tfoot td{font-weight:600;background:#f8faf9}
+.table-wrap{overflow-x:auto}
+.note{font-size:12px;color:var(--muted);margin:10px 0 0}
+.tpl-area{width:100%;min-height:180px;font-family:var(--mono);font-size:11px;border:1px solid var(--line);padding:10px;border-radius:3px;background:#fff;resize:vertical;margin-top:6px;color:var(--ink)}
+code{font-family:var(--mono);font-size:11px;background:#eef3f2;padding:1px 4px;border-radius:2px}
+#toasts{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:100}
+.toast{background:#12221f;color:#eaf3f0;padding:10px 13px;border-left:3px solid #52b8a9;font-size:12px;max-width:360px;box-shadow:0 4px 14px rgba(0,0,0,.14)}
+.toast.err{border-left-color:#e07a6c}
+@media (max-width:700px){.stats{grid-template-columns:1fr}.shell{padding:18px 14px 36px}}
+</style>
+</head>
+<body>
+<div id="login" class="login-wrap hidden">
+  <form class="login-box" id="login-form">
+    <h1 class="brand-mark">Alloy</h1>
+    <p class="brand-sub">用户中心</p>
+    <div class="field"><label for="lg-user">用户名</label><input id="lg-user" autocomplete="username" required></div>
+    <div class="field"><label for="lg-pass">密码</label><input id="lg-pass" type="password" autocomplete="current-password" required></div>
+    <button class="btn block" type="submit">登录</button>
+  </form>
+</div>
+
+<div id="app" class="shell hidden">
+  <div class="topbar">
+    <div><h1>Alloy <span class="muted small">用户中心</span></h1></div>
+    <div class="right"><span id="who"></span><button class="link-btn" id="logout-btn">退出</button></div>
+  </div>
+  <div id="content"></div>
+  <div class="panel">
+    <details id="tpl-details">
+      <summary style="cursor:pointer"><strong>自定义订阅模板</strong> <span class="small muted">留空使用系统默认模板</span></summary>
+      <div style="margin-top:14px">
+        <div class="small muted">Clash 模板占位符：<code>{{PROXIES}}</code>（完整的 proxies 段，包含 <code>proxies:</code> 行）、<code>{{PROXY_NAMES}}</code>（节点名列表，不带方括号，用于 <code>proxies: [..., {{PROXY_NAMES}}]</code>）</div>
+        <textarea id="tpl-clash" class="tpl-area" spellcheck="false" autocomplete="off"></textarea>
+        <div class="small muted" style="margin-top:14px">Surge 模板占位符：<code>{{MANAGED_CONFIG}}</code>（托管配置头）、<code>{{PROXY_LINES}}</code>（VLESS 节点行）、<code>{{PROXY_NAMES}}</code>（逗号分隔的节点名）</div>
+        <textarea id="tpl-surge" class="tpl-area" spellcheck="false" autocomplete="off"></textarea>
+        <div class="actions">
+          <button class="btn small" id="tpl-save">保存模板</button>
+          <button class="btn secondary small" id="tpl-fill-defaults">填入默认模板</button>
+          <button class="btn secondary small" id="tpl-reset">清空并使用默认</button>
+        </div>
+        <p class="note">模板只作用于你自己的订阅；保存时会校验占位符和 YAML 语法。修改模板后不需要重新续期，刷新订阅即可生效。</p>
+      </div>
+    </details>
+  </div>
+</div>
+<div id="toasts"></div>
+
+<script>
+const $ = (s, el=document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtBytes = n => {
+  n = Number(n||0);
+  if (n < 1024) return n + ' B';
+  const u = ['KB','MB','GB','TB']; let i = -1; let v = n;
+  do { v /= 1024; i++; } while (v >= 1024 && i < u.length-1);
+  return v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2) + ' ' + u[i];
+};
+const fmtDate = ts => ts ? new Date(ts*1000).toLocaleString('zh-CN', {hour12:false}) : '—';
+const reasonText = r => ({disabled:'账号已禁用', expired:'账号已到期', quota_exceeded:'流量已超限'}[r] || r);
+const protoName = p => p === 'reality' ? 'Reality' : p === 'shadowsocks' ? 'ShadowTLS+SS' : p;
+
+let state = { me:null, usage:null, sub:null, timer:null, tplLoaded:false, tplDefaults:{clash:'',surge:''} };
+
+function toast(msg, isErr=false){
+  const el = document.createElement('div');
+  el.className = 'toast' + (isErr ? ' err' : '');
+  el.textContent = msg;
+  $('#toasts').appendChild(el);
+  setTimeout(()=>el.remove(), isErr ? 4200 : 2600);
+}
+
+async function api(path, opts={}){
+  const o = { credentials:'same-origin', ...opts };
+  if (o.body && typeof o.body !== 'string') { o.body = JSON.stringify(o.body); o.headers = {'Content-Type':'application/json', ...(o.headers||{})}; }
+  const res = await fetch(path, o);
+  const ct = res.headers.get('content-type') || '';
+  let data = null;
+  if (ct.includes('application/json')) data = await res.json().catch(()=>null);
+  else data = await res.text().catch(()=>'');
+  if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/api/user/login')) showLogin();
+    throw new Error((data && data.error) || (typeof data === 'string' && data) || `请求失败 (${res.status})`);
+  }
+  return data;
+}
+
+function showLogin(){
+  if (state.timer) { clearInterval(state.timer); state.timer = null; }
+  state.tplLoaded = false;
+  $('#app').classList.add('hidden');
+  $('#login').classList.remove('hidden');
+}
+function showApp(){
+  $('#login').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+}
+
+async function load(){
+  try {
+    const [me, usage] = await Promise.all([api('/api/user/me'), api('/api/user/usage')]);
+    state.me = me; state.usage = usage; state.sub = me.subscription;
+    $('#who').textContent = me.view.username;
+    showApp();
+    ensureTimers();
+    render();
+    if (!state.tplLoaded) loadTemplates();
+  } catch(e) {
+    if (!String(e.message).includes('unauthorized')) toast(e.message, true);
+  }
+}
+
+function ensureTimers(){
+  if (state.timer) return;
+  state.timer = setInterval(() => {
+    tickCountdown();
+    const left = state.sub ? state.sub.expires_at - Math.floor(Date.now()/1000) : 0;
+    if (left <= 0 && state.sub && state.sub.active) load();
+  }, 1000);
+  setInterval(() => { if (!$('#app').classList.contains('hidden')) load(); }, 30000);
+}
+
+function subActive(){
+  const s = state.sub;
+  return s && s.active && s.expires_at * 1000 > Date.now();
+}
+
+function renderSub(){
+  const s = state.sub || {};
+  const active = subActive();
+  const origin = location.origin;
+  if (active) {
+    const clashURL = origin + s.clash_path;
+    const surgeURL = origin + s.surge_path;
+    const v2raynURL = origin + s.v2rayn_path;
+    return `
+      <div class="row">
+        <h2 style="margin:0">我的订阅</h2>
+        <span class="small">剩余有效期 <span class="countdown" id="sub-countdown">--:--</span></span>
+      </div>
+      <div class="small muted" style="margin-top:10px">订阅内容仅包含当前可用节点的 VLESS+Reality 配置。节点名称后的 [1x] / [2x] 等表示该节点的计费倍率。</div>
+      <div class="small muted" style="margin-top:10px">Clash / Mihomo：</div>
+      <div class="sub-url" id="clash-url">${esc(clashURL)}</div>
+      <div class="small muted">Surge：</div>
+      <div class="sub-url" id="surge-url">${esc(surgeURL)}</div>
+      <div class="small muted">v2rayN：</div>
+      <div class="sub-url" id="v2rayn-url">${esc(v2raynURL)}</div>
+      <div class="actions">
+        <button class="btn small" id="copy-clash">复制 Clash 地址</button>
+        <button class="btn secondary small" id="copy-surge">复制 Surge 地址</button>
+        <button class="btn secondary small" id="copy-v2rayn">复制 v2rayN 地址</button>
+        <button class="btn secondary small" id="renew-btn">续期 30 分钟</button>
+        <button class="btn secondary small" id="rotate-btn">重新生成订阅地址</button>
+      </div>`;
+  }
+  return `
+    <div class="row">
+      <h2 style="margin:0">我的订阅</h2>
+      <span class="badge bad">已过期 / 未激活</span>
+    </div>
+    <p class="note" style="margin-top:12px">订阅地址有效期为 30 分钟，且不会在这里长期展示。请点击下方按钮生成或续期。</p>
+    <div class="actions">
+      <button class="btn" id="renew-btn">生成 / 续期 30 分钟</button>
+      <button class="btn secondary" id="rotate-btn">重新生成订阅地址</button>
+    </div>`;
+}
+
+function render(){
+  const v = state.me.view;
+  const u = state.usage;
+  const pct = v.quota_bytes ? Math.min(100, v.used_bytes / v.quota_bytes * 100) : 0;
+  const barCls = v.block_reason === 'quota_exceeded' ? 'bad' : pct >= 80 ? 'warn' : '';
+  const nodes = (u.nodes || []);
+  const rows = nodes.map(n => {
+    const r = (n.protocols && n.protocols.reality) || {uplink:0,downlink:0};
+    const ss = (n.protocols && n.protocols.shadowsocks) || {uplink:0,downlink:0};
+    const status = n.drained ? '<span class="badge warn">已停止服务</span>' : n.online ? '<span class="badge ok">在线</span>' : '<span class="badge bad">离线</span>';
+    return `<tr>
+      <td><strong>${esc(n.node_name)}</strong></td>
+      <td>${status}</td>
+      <td class="mono">↓ ${fmtBytes(r.downlink)} / ↑ ${fmtBytes(r.uplink)}</td>
+      <td class="mono">↓ ${fmtBytes(ss.downlink)} / ↑ ${fmtBytes(ss.uplink)}</td>
+      <td class="mono">${fmtBytes(n.total)}</td>
+    </tr>`;
+  }).join('') || `<tr><td colspan="5" class="muted">暂无流量记录</td></tr>`;
+  $('#content').innerHTML = `
+    <div class="panel">
+      <div class="row" style="margin-bottom:12px">
+        <h2 style="margin:0">${esc(v.username)}</h2>
+        ${v.blocked ? `<span class="badge bad">${esc(reasonText(v.block_reason))}</span>` : '<span class="badge ok">正常</span>'}
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="num">${fmtBytes(v.used_bytes)}</div><div class="lbl">本账期已用</div></div>
+        <div class="stat"><div class="num">${v.quota_bytes ? fmtBytes(v.quota_bytes) : '不限'}</div><div class="lbl">流量配额</div></div>
+        <div class="stat"><div class="num">${fmtDate(v.next_reset)}</div><div class="lbl">下次重置</div></div>
+      </div>
+      ${v.quota_bytes ? `<div class="bar"><i class="${barCls}" style="width:${pct}%"></i></div>` : ''}
+      <div class="small muted">账期：${fmtDate(v.cycle_start)} → ${fmtDate(v.next_reset)} · 到期：${v.expires_at ? fmtDate(v.expires_at) : '永不'} · 下行 ${fmtBytes(v.used_downlink)} / 上行 ${fmtBytes(v.used_uplink)}</div>
+    </div>
+    <div class="panel" id="sub-panel">${renderSub()}</div>
+    <div class="panel">
+      <div class="row" style="margin-bottom:8px">
+        <h2 style="margin:0">各节点流量（本账期）</h2>
+        <button class="btn secondary small" id="refresh-btn">刷新</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>节点</th><th>状态</th><th>Reality (下行 / 上行)</th><th>ShadowTLS+SS (下行 / 上行)</th><th>合计</th></tr></thead>
+          <tbody>${rows}</tbody>
+          <tfoot><tr><td colspan="4">全部节点合计</td><td class="mono">${fmtBytes(u.used_bytes)}</td></tr></tfoot>
+        </table>
+      </div>
+      <p class="note">流量统计来自各节点相互同步的账本视图，可能存在几十秒到数分钟的同步延迟；配额判定为近似值。</p>
+    </div>`;
+  bindSub();
+  $('#refresh-btn').onclick = () => load();
+  tickCountdown();
+}
+
+function bindSub(){
+  const renew = $('#renew-btn'), rotate = $('#rotate-btn');
+  if (renew) renew.onclick = async () => {
+    try {
+      await api('/api/user/subscription/renew', {method:'POST'});
+      toast('订阅已续期 30 分钟');
+      await load();
+    } catch(e){ toast(e.message, true); }
+  };
+  if (rotate) rotate.onclick = async () => {
+    if (!confirm('重新生成后旧订阅地址立即失效，确定继续？')) return;
+    try {
+      await api('/api/user/subscription/rotate', {method:'POST'});
+      toast('已生成新的订阅地址');
+      await load();
+    } catch(e){ toast(e.message, true); }
+  };
+  const copyClash = $('#copy-clash'), copySurge = $('#copy-surge'), copyV2rayn = $('#copy-v2rayn');
+  if (copyClash) copyClash.onclick = () => navigator.clipboard.writeText($('#clash-url').textContent).then(()=>toast('已复制 Clash 地址')).catch(()=>toast('复制失败', true));
+  if (copySurge) copySurge.onclick = () => navigator.clipboard.writeText($('#surge-url').textContent).then(()=>toast('已复制 Surge 地址')).catch(()=>toast('复制失败', true));
+  if (copyV2rayn) copyV2rayn.onclick = () => navigator.clipboard.writeText($('#v2rayn-url').textContent).then(()=>toast('已复制 v2rayN 地址')).catch(()=>toast('复制失败', true));
+}
+
+function tickCountdown(){
+  const el = $('#sub-countdown');
+  if (!el || !state.sub) return;
+  const left = state.sub.expires_at - Math.floor(Date.now()/1000);
+  if (left <= 0) {
+    el.textContent = '已过期';
+    el.classList.add('expired');
+    if (state.sub.active) { state.sub.active = false; load(); }
+    return;
+  }
+  const m = Math.floor(left/60), s = left % 60;
+  el.textContent = `${m}:${String(s).padStart(2,'0')}`;
+}
+
+async function loadTemplates(){
+  try {
+    const d = await api('/api/user/template');
+    state.tplDefaults.clash = d.default_clash_template || '';
+    state.tplDefaults.surge = d.default_surge_template || '';
+    const clashVal = d.clash_template || d.default_clash_template || '';
+    const surgeVal = d.surge_template || d.default_surge_template || '';
+    if ($('#tpl-clash')) $('#tpl-clash').value = clashVal;
+    if ($('#tpl-surge')) $('#tpl-surge').value = surgeVal;
+    state.tplLoaded = true;
+  } catch(e) { /* ignore on auto refresh */ }
+}
+
+function bindTemplateButtons(){
+  const save = $('#tpl-save'), fill = $('#tpl-fill-defaults'), reset = $('#tpl-reset');
+  if (!save) return;
+  save.onclick = async () => {
+    let c = $('#tpl-clash').value, s = $('#tpl-surge').value;
+    if (c === state.tplDefaults.clash) c = '';
+    if (s === state.tplDefaults.surge) s = '';
+    try {
+      await api('/api/user/template', {method:'PUT', body: {clash_template: c, surge_template: s}});
+      toast('模板已保存');
+      await loadTemplates();
+    } catch(e){ toast(e.message, true); }
+  };
+  fill.onclick = () => {
+    $('#tpl-clash').value = state.tplDefaults.clash;
+    $('#tpl-surge').value = state.tplDefaults.surge;
+  };
+  reset.onclick = async () => {
+    if (!confirm('清空自定义模板并使用系统默认模板？')) return;
+    try {
+      await api('/api/user/template', {method:'PUT', body: {clash_template:'', surge_template:''}});
+      toast('已恢复默认模板');
+      await loadTemplates();
+    } catch(e){ toast(e.message, true); }
+  };
+}
+
+$('#login-form').onsubmit = async e => {
+  e.preventDefault();
+  try {
+    await api('/api/user/login', {method:'POST', body: {username: $('#lg-user').value, password: $('#lg-pass').value}});
+    $('#lg-pass').value = '';
+    await load();
+  } catch(err){ toast(err.message, true); }
+};
+$('#logout-btn').onclick = async () => { try { await api('/api/user/logout', {method:'POST'}); } catch(e){} showLogin(); };
+
+bindTemplateButtons();
+
+(async function init(){
+  try {
+    const me = await api('/api/user/me');
+    state.me = me; state.sub = me.subscription;
+    $('#who').textContent = me.view.username;
+    showApp();
+    await load();
+  } catch(e) {
+    showLogin();
+  }
+})();
+</script>
+</body>
+</html>

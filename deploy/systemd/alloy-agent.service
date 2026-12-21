@@ -1,0 +1,16 @@
+[Unit]
+Description=Alloy Node Agent
+After=network-online.target xray.service shadowtls.service haproxy.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/alloy-agent --config /etc/alloy/agent.json
+Restart=always
+RestartSec=3
+StateDirectory=alloy
+# The agent runs as root so it can write static config files and restart services
+# when manage_static is enabled. Set manage_static=false to run unprivileged.
+
+[Install]
+WantedBy=multi-user.target

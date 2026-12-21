@@ -1,0 +1,15 @@
+[Unit]
+Description=ShadowTLS v3 front (static config rendered by Alloy)
+After=network-online.target xray.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# /etc/alloy/shadowtls.args contains one argument per line, mode 0600.
+ExecStart=/usr/local/bin/alloy-shadowtls-run
+Restart=always
+RestartSec=2
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package xray.common.protocol;
+option go_package = "alloy/internal/pb/protocol";
+
+import "typed_message.proto";
+
+message User {
+  uint32 level = 1;
+  string email = 2;
+  xray.common.serial.TypedMessage account = 3;
+}

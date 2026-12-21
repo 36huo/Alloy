@@ -1,0 +1,18 @@
+{
+  "node_id": 1,
+  "api_token": "REPLACE_WITH_NODE_API_TOKEN",
+  "cluster_secret": "REPLACE_WITH_CLUSTER_SECRET",
+  "listen": "0.0.0.0:8848",
+  "state_dir": "/var/lib/alloy",
+  "xray_api": "127.0.0.1:10085",
+  "reconcile_interval": "5s",
+  "stats_interval": "30s",
+  "sync_interval": "10s",
+  "manage_static": true,
+  "xray_config_path": "/usr/local/etc/xray/config.json",
+  "haproxy_config_path": "/etc/haproxy/haproxy.cfg",
+  "shadowtls_args_path": "/etc/alloy/shadowtls.args",
+  "xray_service": "xray",
+  "haproxy_service": "haproxy",
+  "shadowtls_service": "shadowtls"
+}

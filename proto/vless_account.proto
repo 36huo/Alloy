@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package xray.proxy.vless;
+option go_package = "alloy/internal/pb/vless";
+
+message Account {
+  string id = 1;
+  string flow = 2;
+  string encryption = 3;
+}

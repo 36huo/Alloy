@@ -1,0 +1,136 @@
+# 部署说明
+
+## 1. 架构与端口
+
+| 组件 | 位置 | 端口 | 说明 |
+|---|---|---|---|
+| alloy-controller | 可选 Leader（可离线） | 8080（建议 TLS/内网） | 面板、配置签发、轮询节点、订阅 |
+| alloy-agent API | 每个节点 | 8848（建议只在内网/WireGuard 暴露） | 节点窄 API + 节点间同步入口 |
+| HAProxy | 每个节点 | 公网 443 | 按 SNI 分流 |
+| Xray | 每个节点 | 127.0.0.1:10443 / 10444 后端、10001、10085 | 只监听本机 |
+| shadow-tls | 每个节点 | 127.0.0.1:10444 | 由 HAProxy 按 SNI 转发 |
+
+要求 `reality_sni != shadowtls_sni`。Reality 目标需支持 TLS 1.3 + H2；ShadowTLS strict 模式的握手目标需支持 TLS 1.3。
+
+节点编辑页还支持：
+- “额外 SNI 分流”：每行填写 `域名 后端地址`（如 `extra.example.com 127.0.0.1:8443`），HAProxy 会按 SNI 做 TCP 透传转发到指定后端（后端自己负责 TLS）；不能与 Reality/ShadowTLS 的 SNI 重复。未匹配任何 SNI 规则的连接会被 HAProxy 直接关闭，不再转发回退目标。
+- “Xray 自定义路由规则”：填写 JSON 数组（例如 `[{"type":"field","domain":["domain:example.com"],"outboundTag":"block"}]`），规则会插入在 api 规则之后、内置 block 规则之前，支持 `outboundTag` 为 `direct`/`block`；保存后由 Controller 通过 Agent 自动写入并重启 Xray，无需 SSH 登录节点。
+
+Agent API 端口包含管理能力和节点间同步，生产环境建议：
+- 放到 WireGuard/Tailscale 内网，仅监听内网地址；或
+- 公网监听时用防火墙限制来源为 Leader 和其他节点 IP，并依赖每节点 `api_token` 与共享 `cluster_secret` 认证。
+
+## 2. 安装 Controller（Leader）
+
+```bash
+make build
+install -m 0755 bin/alloy-controller /usr/local/bin/
+cp deploy/systemd/alloy-controller.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now alloy-controller
+```
+
+首次启动如果没有管理员，会打印/使用传入的初始管理员密码（`--admin-password` 或 `ALLOY_ADMIN_PASSWORD`）。`--poll` 控制轮询/推送间隔（默认 10s），本地演示可调小。Controller 可以在任意节点上，也可以离线；它不在时节点继续运行。
+
+## 3. 安装节点
+
+### 一句话部署（推荐）
+
+在 Controller 的数据库/设置中取得 `cluster_secret`（或从节点“配置”弹窗复制），在新 VPS 上以 root 执行：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/36huo/Alloy/main/deploy.sh | \
+  sudo ALLOY_CONTROLLER=http://<controller>:8081 ALLOY_CLUSTER_SECRET=<cluster_secret> \
+  bash -s -- --name node-tokyo-1 --reality-sni www.microsoft.com --shadowtls-sni www.cloudflare.com
+```
+
+脚本会安装基础组件和 `alloy-agent`，调用 `POST /api/node/enroll`（使用 `X-Alloy-Cluster-Secret` 认证），由 Controller 创建节点记录并生成该 VPS 独立的 `api_token`，然后写入 `/etc/alloy/agent.json` 并启动服务。可选参数见脚本 `--help`：`--public-host`、`--public-port`、`--api-url`、`--listen`、`--skip-base`、`--force`。
+
+### 手动部署
+
+节点需要：较新的 `xray`（支持 `HandlerService.GetInboundUsers`，已用 26.11.9 测试）、`haproxy`、`shadow-tls`（已用 v0.2.25 测试）、`alloy-agent`。
+
+Ubuntu 上可先执行基础安装脚本，它会安装 haproxy、Xray、shadow-tls、systemd unit 和占位配置：
+
+```bash
+sudo bash deploy/ubuntu-install-base.sh
+```
+
+
+```bash
+install -m 0755 xray /usr/local/bin/xray
+install -m 0755 shadow-tls /usr/local/bin/shadow-tls
+install -m 0755 alloy-agent /usr/local/bin/alloy-agent
+apt install haproxy
+
+cp deploy/systemd/xray.service /etc/systemd/system/
+cp deploy/systemd/shadowtls.service /etc/systemd/system/
+cp deploy/systemd/alloy-agent.service /etc/systemd/system/
+```
+
+在面板“节点”中创建节点，填写：
+- 公网地址、Reality/ShadowTLS 参数；
+- **节点管理 API 地址**，如 `http://<节点IP>:8848`（Leader 和其他节点通过它访问该节点）；
+- 供应商流量配额、重置日/时间、统计口径（进出/仅出/仅入）和 drain 阈值。
+
+保存后点“配置”下载静态文件和完整 `agent.json`（含 `node_id`、`api_token`、`cluster_secret`），写入 `/etc/alloy/agent.json`（`chmod 600`），然后启动：
+
+```bash
+systemctl daemon-reload
+systemctl enable --now xray shadowtls haproxy alloy-agent
+```
+
+`manage_static: true` 时，Leader 通过节点 API 推送静态文件（内容变化才重启对应服务）；`manage_static: false` 时节点不会写系统配置，只做用户和记账。
+
+## 4. 分布式记账与节点自保
+
+### 本地账本
+
+每个节点记录自己上报的流量为 G-Counter：
+`(origin_id, epoch, user_id, cycle, protocol) -> {uplink, downlink}`，只增不减并持久化到 `/var/lib/alloy/agent-state.json`。
+
+- `cycle` 由配置中的重置日 + 时区确定性计算，账期切换时自动使用新 key；
+- 节点状态丢失会生成新 `epoch`，旧 epoch 的账留在同伴那里，汇总时相加；
+- 节点间同步会把所有 origin 的条目取 max 合并（幂等、抗丢失/重复/乱序）。
+
+### 节点间同步
+
+每个节点按 `sync_interval`（默认 10s）向配置中其他节点的 `POST /v1/sync` 发送：自己完整的账本快照 + 当前签名配置。对方合并后返回自己的快照和配置。节点也会转发 Leader 签发的配置，所以 Leader 只推到一个节点，配置也会扩散到可达的同伴。
+
+### 配额近似执行
+
+每个节点计算用户当前账期全局用量 = 所有节点/epoch 在该 cycle 下的合并值之和；用户被禁用、到期或 `used >= quota_bytes` 时，本节点不再把该用户加入 Xray（已有用户会被移除）。因为同步有延迟，可能略微超过配额，这是设计允许的；账期切换后自动恢复。
+
+### 节点流量预算（防 VPS 被断网）
+
+节点根据配置中自己的策略（`provider_quota_bytes`、重置日/时间、口径、drain 百分比）独立统计 `/proc/net/dev` 流量。达到阈值时本地进入 `drained` 状态并移除全部用户，但保持 SSH/Agent 可用；账期重置或配额调高后自动恢复。阈值建议留 5–10% 安全余量。
+
+### Leader 离线/恢复
+
+- Leader 离线：节点继续按最后一份签名配置服务、记账、同伴同步和本地配额/流量保护。
+- Leader 恢复：轮询节点健康，按版本号推送更新的配置；节点通过版本号只接受更高版本的签名配置。
+- Leader 配置版本在用户/节点/设置变更时单调递增，并用 `cluster_secret` 做 HMAC 签名。
+
+## 5. 订阅、用户自助与面板
+
+- 用户自助门户：`/user`。管理员在创建/编辑用户时可设置登录密码（留空自动生成），用户用用户名+密码登录后可查看本人在各节点的流量、获取并续期订阅地址。
+- 订阅格式（均为 VLESS+Reality，ShadowTLS/SS 暂不开放给用户）：
+  - `/api/sub/<token>/clash`：Clash/Mihomo YAML（proxies + proxy-groups + rules）
+  - `/api/sub/<token>/surge`：Surge 配置（[General]/[Proxy]/[Proxy Group]/[Rule]）
+  - `/api/sub/<token>/v2rayn`：base64 的 `vless://` 链接列表
+  - 兼容保留：`/api/sub/<token>/singbox`（仅 VLESS）、`/api/sub/<token>/links`（同 v2rayN）
+- 订阅 token 有效期 30 分钟：用户登录后在门户中点击“续期”可延长 30 分钟，点击“重新生成”会立刻作废旧地址；过期或未生成的订阅地址返回 403。
+- 模板优先级：用户自定义模板 > 管理员默认模板（面板“模板”页） > 内置默认模板。
+- 管理员默认模板：控制台“模板”页可编辑默认 Clash（`{{PROXIES}}`、`{{PROXY_NAMES}}`）和 Surge（`{{MANAGED_CONFIG}}`、`{{PROXY_LINES}}`、`{{PROXY_NAMES}}`）模板，保存后立即对未自定义模板的用户生效；可随时恢复内置默认。
+- 用户自定义模板：门户“自定义订阅模板”中覆盖自己的模板，留空即回落到管理员默认模板；保存时校验占位符和 Clash YAML 语法。
+- 订阅生成会过滤禁用、已 drain 或超过 60 秒未轮询到的离线节点。
+- 面板显示的用量来自 Leader 最近从各节点拉取的账本合并视图，节点离线时可能短暂不完整，恢复后自动追平。
+
+## 6. 已知限制
+
+- 配额为最终一致近似值，网络分区期间不同节点可能各自放行导致短暂花超。
+- 同步依赖节点之间网络可达；节点可在 `/v1/sync` 列表中通过配置自动获知同伴。
+- `cluster_secret` 在节点间共享，用于签名校验与同步认证，请妥善保护节点配置权限（0600）。
+- 运行时移除 Xray 用户时，已建立连接是否立即断开取决于 Xray 版本；节点 drain 同样不会强制切断已有连接。
+- ShadowTLS 仅承载 TCP，UDP 走内层 SS 的 UDP-over-TCP。
+- 实测 Xray 26.11.9 会对 Shadowsocks 输出 deprecated 警告（SS2022 + ShadowTLS 功能正常），升级时需关注。

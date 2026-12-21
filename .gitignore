@@ -1,0 +1,11 @@
+/data/
+/dist/
+*.db
+*.db-shm
+*.db-wal
+/bin/
+
+/logs/
+/deploy/remote/
+
+/deploy/bundle/

@@ -1,0 +1,775 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alloy — Fleet Control</title>
+<style>
+:root{
+  --bg:#eef2f0; --surface:#ffffff; --ink:#14211e; --muted:#62726d; --line:#d5dfdb;
+  --accent:#0d6e63; --accent-dark:#08524a; --accent-soft:#e2f0ed;
+  --warn:#9a5a12; --warn-soft:#fbefdd; --danger:#b23a2e; --danger-soft:#fbe8e5;
+  --side:#11221f; --side-ink:#dce8e4; --side-muted:#8ea6a0; --side-active:#1b3a35;
+  --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:"IBM Plex Sans","Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.5}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:var(--accent);text-decoration:none}
+.hidden{display:none!important}
+
+/* login */
+.login-wrap{min-height:100vh;display:grid;place-items:center;padding:24px}
+.login-box{width:100%;max-width:360px;background:var(--surface);border:1px solid var(--line);border-top:4px solid var(--accent);padding:32px}
+.brand-mark{font-size:28px;font-weight:700;letter-spacing:-.02em;margin:0 0 2px}
+.brand-sub{color:var(--muted);margin:0 0 24px;font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+.field{display:flex;flex-direction:column;gap:5px;margin-bottom:14px}
+.field label{font-size:12px;color:var(--muted)}
+.field input,.field select,.field textarea{border:1px solid var(--line);background:#fff;padding:8px 10px;border-radius:3px;outline:none;width:100%}
+.field input:focus,.field select:focus,.field textarea:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.field .hint{font-size:11px;color:var(--muted)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid transparent;border-radius:3px;padding:7px 13px;cursor:pointer;background:var(--accent);color:#fff;font-weight:600;font-size:13px;transition:background .12s ease}
+.btn:hover{background:var(--accent-dark)}
+.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn.secondary{background:#fff;color:var(--ink);border-color:var(--line)}
+.btn.secondary:hover{background:#f4f8f7}
+.btn.danger{background:#fff;color:var(--danger);border-color:#e4c2bd}
+.btn.danger:hover{background:var(--danger-soft)}
+.btn.small{padding:4px 9px;font-size:12px;font-weight:500}
+.btn.block{width:100%}
+.tpl-area{width:100%;min-height:220px;font-family:var(--mono);font-size:11px;border:1px solid var(--line);padding:10px;border-radius:3px;background:#fff;resize:vertical;margin-top:6px;color:var(--ink)}
+code{font-family:var(--mono);font-size:11px;background:#eef3f2;padding:1px 4px;border-radius:2px}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+
+/* shell */
+.shell{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
+.sidebar{background:var(--side);color:var(--side-ink);padding:22px 16px;display:flex;flex-direction:column;gap:26px;position:sticky;top:0;height:100vh}
+.side-brand .brand-mark{color:#fff;font-size:22px}
+.side-brand .brand-sub{color:var(--side-muted);margin-bottom:0}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav button{background:none;border:0;color:var(--side-muted);text-align:left;padding:9px 11px;border-radius:3px;cursor:pointer;font-size:13px;display:flex;align-items:center;gap:9px}
+.nav button:hover{color:var(--side-ink);background:var(--side-active)}
+.nav button.active{color:#fff;background:var(--side-active);box-shadow:inset 2px 0 0 #52b8a9}
+.nav .ico{width:16px;text-align:center;opacity:.85}
+.side-foot{margin-top:auto;font-size:11px;color:var(--side-muted);font-family:var(--mono);display:flex;flex-direction:column;gap:8px}
+.main{min-width:0;padding:26px 32px 48px;max-width:1280px;width:100%}
+.topbar{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:22px}
+.topbar h1{font-size:22px;margin:0;letter-spacing:-.01em}
+.topbar .who{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:10px}
+.link-btn{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font-size:12px}
+
+/* overview */
+.meter-strip{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);background:var(--surface);margin-bottom:24px}
+.meter{padding:16px 18px;border-right:1px solid var(--line)}
+.meter:last-child{border-right:0}
+.meter .num{font-family:var(--mono);font-size:24px;font-weight:600;letter-spacing:-.03em}
+.meter .lbl{font-size:12px;color:var(--muted);margin-top:2px}
+.section-head{display:flex;align-items:center;justify-content:space-between;margin:0 0 10px}
+.section-head h2{font-size:14px;margin:0;font-weight:700;letter-spacing:.01em}
+.fleet-rail{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:26px}
+.fleet-cell{background:var(--surface);border:1px solid var(--line);padding:11px 13px;min-width:190px;flex:1 1 190px}
+.fleet-cell .row1{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.fleet-cell .name{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fleet-cell .host{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:2px}
+.fleet-cell .nic{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:8px;display:flex;justify-content:space-between}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:#b8c4c0;flex:none}
+.dot.on{background:#1e9b83;box-shadow:0 0 0 3px rgba(30,155,131,.14)}
+.dot.off{background:#c9b0ad}
+
+/* tables */
+.panel{background:var(--surface);border:1px solid var(--line)}
+.table-wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th{font-size:11px;color:var(--muted);font-weight:600;text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);background:#f8faf9;white-space:nowrap}
+td{padding:10px 12px;border-bottom:1px solid #e8eeec;vertical-align:middle}
+tr:last-child td{border-bottom:0}
+td.mono,.mono{font-family:var(--mono);font-size:12px}
+.muted{color:var(--muted)}
+.small{font-size:12px}
+.actions{display:flex;gap:6px;flex-wrap:wrap}
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:2px 7px;border-radius:10px;background:#eef3f2;color:var(--muted);white-space:nowrap}
+.badge.ok{background:var(--accent-soft);color:var(--accent-dark)}
+.badge.warn{background:var(--warn-soft);color:var(--warn)}
+.badge.bad{background:var(--danger-soft);color:var(--danger)}
+.bar{height:5px;background:#e8eeec;border-radius:2px;overflow:hidden;min-width:70px}
+.bar > i{display:block;height:100%;background:var(--accent)}
+.bar > i.warn{background:#c28532}
+.bar > i.bad{background:var(--danger)}
+.empty{padding:36px 20px;text-align:center;color:var(--muted)}
+.empty strong{display:block;color:var(--ink);margin-bottom:4px;font-size:14px}
+.toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
+.toolbar .sub{font-size:12px;color:var(--muted)}
+
+/* modal */
+.modal-backdrop{position:fixed;inset:0;background:rgba(12,24,22,.45);display:flex;align-items:flex-start;justify-content:center;padding:32px 16px;overflow-y:auto;z-index:50}
+.modal{background:var(--surface);border:1px solid var(--line);width:100%;max-width:560px;border-top:3px solid var(--accent)}
+.modal.wide{max-width:760px}
+.modal-head{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--line)}
+.modal-head h3{margin:0;font-size:15px}
+.modal-head button{background:none;border:0;font-size:18px;cursor:pointer;color:var(--muted);line-height:1;padding:2px 6px}
+.modal-body{padding:18px}
+.modal-foot{padding:12px 18px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:8px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.check{display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:12px}
+.check input{width:auto}
+pre.code{background:#0f1d1a;color:#d7e6e2;padding:12px;font-family:var(--mono);font-size:11px;overflow:auto;max-height:260px;margin:6px 0 0;border-radius:3px;white-space:pre-wrap;word-break:break-all}
+.token-box{background:var(--accent-soft);border:1px solid #bcdcd6;padding:10px;font-family:var(--mono);font-size:12px;word-break:break-all}
+.kv{display:grid;grid-template-columns:120px 1fr;gap:6px 12px;font-size:12px;margin-bottom:12px}
+.kv dt{color:var(--muted)}
+.kv dd{margin:0;font-family:var(--mono);word-break:break-all}
+
+/* toast */
+#toasts{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:100}
+.toast{background:#12221f;color:#eaf3f0;padding:10px 13px;border-left:3px solid #52b8a9;font-size:12px;max-width:360px;box-shadow:0 4px 14px rgba(0,0,0,.14)}
+.toast.err{border-left-color:#e07a6c}
+
+@media (max-width:820px){
+  .shell{grid-template-columns:1fr}
+  .sidebar{position:static;height:auto;flex-direction:row;align-items:center;padding:10px 14px;gap:14px;flex-wrap:wrap}
+  .side-brand .brand-sub{display:none}
+  .nav{flex-direction:row;flex-wrap:wrap}
+  .side-foot{margin:0;flex-direction:row}
+  .main{padding:18px 14px 40px}
+  .meter-strip{grid-template-columns:repeat(2,1fr)}
+  .meter:nth-child(2){border-right:0}
+  .meter:nth-child(-n+2){border-bottom:1px solid var(--line)}
+  .grid2{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div id="login" class="login-wrap hidden">
+  <form class="login-box" id="login-form">
+    <h1 class="brand-mark">Alloy</h1>
+    <p class="brand-sub">fleet control</p>
+    <div class="field"><label for="lg-user">用户名</label><input id="lg-user" autocomplete="username" required></div>
+    <div class="field"><label for="lg-pass">密码</label><input id="lg-pass" type="password" autocomplete="current-password" required></div>
+    <button class="btn block" type="submit">登录</button>
+    <p class="small muted" style="margin:14px 0 0;text-align:center">普通用户请前往 <a href="/user">用户中心</a> 登录</p>
+  </form>
+</div>
+
+<div id="app" class="shell hidden">
+  <aside class="sidebar">
+    <div class="side-brand">
+      <h1 class="brand-mark">Alloy</h1>
+      <p class="brand-sub">fleet control</p>
+    </div>
+    <nav class="nav" id="nav">
+      <button data-view="overview"><span class="ico">◈</span>概览</button>
+      <button data-view="nodes"><span class="ico">⬡</span>节点</button>
+      <button data-view="users"><span class="ico">◉</span>用户</button>
+      <button data-view="templates"><span class="ico">▤</span>模板</button>
+      <button data-view="settings"><span class="ico">⚙</span>设置</button>
+    </nav>
+    <div class="side-foot">
+      <span id="side-version"></span>
+    </div>
+  </aside>
+  <main class="main">
+    <div class="topbar">
+      <h1 id="page-title">概览</h1>
+      <div class="who"><span id="who-username"></span><button class="link-btn" id="logout-btn">退出</button></div>
+    </div>
+    <div id="view"></div>
+  </main>
+</div>
+
+<div id="modal-root"></div>
+<div id="toasts"></div>
+
+<script>
+const $ = (s, el=document) => el.querySelector(s);
+const $$ = (s, el=document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtBytes = n => {
+  n = Number(n||0);
+  if (n < 1024) return n + ' B';
+  const u = ['KB','MB','GB','TB']; let i = -1; let v = n;
+  do { v /= 1024; i++; } while (v >= 1024 && i < u.length-1);
+  return v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2) + ' ' + u[i];
+};
+const fmtDate = ts => ts ? new Date(ts*1000).toLocaleString('zh-CN', {hour12:false}) : '—';
+const fmtAgo = ts => { if (!ts) return '—'; const d = Math.max(0, Math.floor(Date.now()/1000) - ts); if (d < 60) return d + ' 秒前'; if (d < 3600) return Math.floor(d/60) + ' 分钟前'; return Math.floor(d/3600) + ' 小时前'; };
+const shortDigest = s => s ? String(s).slice(0, 12) : '—';
+const fmtDateOnly = ts => ts ? new Date(ts*1000).toLocaleDateString('zh-CN') : '永不';
+const reasonText = r => ({disabled:'已禁用', expired:'已到期', quota_exceeded:'流量超限'}[r] || r);
+const GB = 1024*1024*1024;
+
+const state = { me:null, view:'overview', data:{} };
+
+function toast(msg, isErr=false){
+  const el = document.createElement('div');
+  el.className = 'toast' + (isErr ? ' err' : '');
+  el.textContent = msg;
+  $('#toasts').appendChild(el);
+  setTimeout(()=>el.remove(), isErr ? 4200 : 2600);
+}
+
+async function api(path, opts={}){
+  const o = { credentials:'same-origin', ...opts };
+  if (o.body && typeof o.body !== 'string') { o.body = JSON.stringify(o.body); o.headers = {'Content-Type':'application/json', ...(o.headers||{})}; }
+  const res = await fetch(path, o);
+  const ct = res.headers.get('content-type') || '';
+  let data = null;
+  if (ct.includes('application/json')) data = await res.json().catch(()=>null);
+  else data = await res.text().catch(()=>'');
+  if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/api/login')) { showLogin(); }
+    const msg = (data && data.error) || (typeof data === 'string' && data) || `请求失败 (${res.status})`;
+    throw new Error(msg);
+  }
+  return data;
+}
+
+function showLogin(){
+  $('#app').classList.add('hidden');
+  $('#login').classList.remove('hidden');
+  $('#modal-root').innerHTML = '';
+}
+function showApp(){
+  $('#login').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+}
+
+/* modal */
+function openModal(title, bodyHTML, footHTML='', wide=false){
+  const root = $('#modal-root');
+  root.innerHTML = `<div class="modal-backdrop"><div class="modal ${wide?'wide':''}">
+    <div class="modal-head"><h3>${esc(title)}</h3><button type="button" data-close>×</button></div>
+    <div class="modal-body">${bodyHTML}</div>
+    ${footHTML ? `<div class="modal-foot">${footHTML}</div>` : ''}
+  </div></div>`;
+  root.querySelector('[data-close]').onclick = closeModal;
+  root.querySelector('.modal-backdrop').onclick = e => { if (e.target.classList.contains('modal-backdrop')) closeModal(); };
+  return root;
+}
+function closeModal(){ $('#modal-root').innerHTML = ''; }
+
+function setView(view){
+  state.view = view;
+  $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+  const titles = {overview:'概览', nodes:'节点', users:'用户', templates:'订阅模板', settings:'设置'};
+  $('#page-title').textContent = titles[view] || 'Alloy';
+  render();
+}
+
+async function render(){
+  const v = state.view;
+  const root = $('#view');
+  root.innerHTML = `<div class="empty">加载中…</div>`;
+  try {
+    if (v === 'overview') await renderOverview(root);
+    else if (v === 'nodes') await renderNodes(root);
+    else if (v === 'users') await renderUsers(root);
+    else if (v === 'templates') await renderTemplates(root);
+    else if (v === 'settings') await renderSettings(root);
+  } catch (e) {
+    root.innerHTML = `<div class="panel empty"><strong>加载失败</strong>${esc(e.message)}</div>`;
+  }
+}
+
+async function renderOverview(root){
+  const [ov, nodes, users] = await Promise.all([api('/api/overview'), api('/api/nodes'), api('/api/users')]);
+  const blocked = users.filter(u => u.blocked).length;
+  root.innerHTML = `
+    <div class="meter-strip">
+      <div class="meter"><div class="num">${ov.nodes_online}<span class="muted"> / ${ov.nodes_total}</span></div><div class="lbl">在线节点</div></div>
+      <div class="meter"><div class="num">${ov.users_active}<span class="muted"> / ${ov.users_total}</span></div><div class="lbl">活跃用户</div></div>
+      <div class="meter"><div class="num">${fmtBytes(ov.usage_current_cycle_bytes)}</div><div class="lbl">本账期用户流量</div></div>
+      <div class="meter"><div class="num">${blocked}</div><div class="lbl">受限用户</div></div>
+    </div>
+    <div class="section-head"><h2>节点状态</h2><button class="btn secondary small" onclick="location.hash='#/nodes'">管理节点</button></div>
+    <div class="fleet-rail">
+      ${nodes.length ? nodes.map(n => `
+        <div class="fleet-cell">
+          <div class="row1"><span class="name">${esc(n.name)}</span><span class="dot ${n.online?'on':'off'}" title="${n.online?'在线':'离线'}"></span></div>
+          <div class="host">${esc(n.public_host)}:${n.public_port}</div>
+          <div class="nic"><span>↓ ${fmtBytes(n.nic_rx_cycle)}</span><span>↑ ${fmtBytes(n.nic_tx_cycle)}</span></div>
+          <div class="nic"><span>${n.online?'agent 在线':'等待 agent'}</span><span>${n.active_users} 用户</span></div>
+        </div>`).join('') : `<div class="empty" style="flex:1">还没有节点。先添加一台 VPS。</div>`}
+    </div>
+    <div class="section-head"><h2>最近创建的用户</h2><button class="btn secondary small" onclick="location.hash='#/users'">管理用户</button></div>
+    <div class="panel table-wrap">
+      <table><thead><tr><th>用户</th><th>状态</th><th>本账期流量</th><th>配额</th><th>下次重置</th></tr></thead><tbody>
+      ${users.slice().reverse().slice(0,6).map(u => `<tr>
+        <td><strong>${esc(u.username)}</strong> ${u.remark?`<span class="muted small">${esc(u.remark)}</span>`:''}</td>
+        <td>${u.blocked?`<span class="badge bad">${esc(reasonText(u.block_reason))}</span>`:'<span class="badge ok">正常</span>'}</td>
+        <td class="mono">${fmtBytes(u.used_bytes)}</td>
+        <td class="mono">${u.quota_bytes?fmtBytes(u.quota_bytes):'不限'}</td>
+        <td class="mono small">${fmtDate(u.next_reset)}</td>
+      </tr>`).join('') || `<tr><td colspan="5"><div class="empty">还没有用户</div></td></tr>`}
+      </tbody></table>
+    </div>`;
+}
+
+/* ---------- nodes ---------- */
+function nodeFormHTML(n={}){
+  return `
+  <div class="grid2">
+    <div class="field"><label>节点名称</label><input name="name" value="${esc(n.name||'')}" required placeholder="tokyo-1"></div>
+    <div class="field"><label>公网地址</label><input name="public_host" value="${esc(n.public_host||'')}" required placeholder="1.2.3.4 或 host.example.com"></div>
+  </div>
+  <div class="grid2">
+    <div class="field"><label>Reality SNI</label><input name="reality_sni" value="${esc(n.reality_sni||'')}" required placeholder="www.microsoft.com"></div>
+    <div class="field"><label>ShadowTLS SNI</label><input name="shadowtls_sni" value="${esc(n.shadowtls_sni||'')}" required placeholder="www.cloudflare.com"></div>
+  </div>
+  <div class="grid2">
+    <div class="field"><label>Reality 目标</label><input name="reality_target" value="${esc(n.reality_target||'')}" placeholder="留空 = SNI:443"></div>
+    <div class="field"><label>ShadowTLS 目标</label><input name="shadowtls_target" value="${esc(n.shadowtls_target||'')}" placeholder="留空 = SNI:443"></div>
+  </div>
+  <div class="grid2">
+    <div class="field"><label>ShadowTLS 外层密码</label><input name="shadowtls_password" value="${n.id?'':esc(n.shadowtls_password||'')}" placeholder="${n.id?'留空保持不变':'留空自动生成'}"></div>
+    <div class="field"><span class="hint" style="margin-top:22px">未命中任何 SNI 规则的连接会被 HAProxy 直接关闭</span></div>
+  </div>
+  <div class="grid2">
+    <div class="field"><label>节点管理 API 地址</label><input name="api_url" value="${esc(n.api_url||'')}" placeholder="http://IP:8848（留空默认 http://公网地址:8848）"></div>
+    <div class="field"><label>供应商流量配额 (GB)</label><input name="provider_quota_gb" type="number" step="0.01" min="0" value="${n.provider_quota_bytes ? +(n.provider_quota_bytes / GB).toFixed(2) : ''}" placeholder="0 = 不限制"></div>
+  </div>
+  <div class="grid2">
+    <div class="field"><label>供应商流量重置日 (0=全局)</label><input name="provider_reset_day" type="number" min="0" max="31" value="${n.provider_reset_day||0}"></div>
+    <div class="field"><label>重置时间 (HH:MM)</label><input name="provider_reset_time" value="${esc(n.provider_reset_time||'00:00')}"></div>
+    <div class="field"><label>统计口径</label><select name="provider_count_mode">
+      <option value="both" ${(!n.provider_count_mode||n.provider_count_mode==='both')?'selected':''}>进出双向</option>
+      <option value="tx" ${n.provider_count_mode==='tx'?'selected':''}>仅出站</option>
+      <option value="rx" ${n.provider_count_mode==='rx'?'selected':''}>仅入站</option>
+    </select></div>
+    <div class="field"><label>本地 drain 阈值 (%)</label><input name="provider_drain_percent" type="number" min="1" max="100" value="${n.provider_drain_percent||90}"></div>
+    <div class="field"><label>用户计费倍率 (%)</label><input name="user_billing_factor" type="number" min="0" max="1000" value="${n.user_billing_factor||0}" placeholder="0 = 自动"><span class="hint">0=自动：供应商双向 200、仅出站/入站 100；也可手动填 150 表示 1.5x；订阅节点名会显示 [2x] 等</span></div>
+  </div>
+  <div class="field"><label>额外 SNI 分流</label><textarea name="extra_sni" rows="2" placeholder="每行一个：example.com 127.0.0.1:8443">${(n.extra_sni_routes||[]).map(r => r.sni + ' ' + r.target).join('\n')}</textarea><span class="hint">HAProxy 按 SNI 做 TCP 透传到指定后端（后端自行处理 TLS），不能与 Reality / ShadowTLS 的 SNI 重复</span></div>
+  <div class="field"><label>Xray 自定义路由规则（JSON 数组）</label><textarea name="xray_rules" rows="4" spellcheck="false" placeholder='[{"type":"field","domain":["domain:example.com"],"outboundTag":"block"}]'>${esc(JSON.stringify(n.xray_custom_rules||[], null, 2))}</textarea><span class="hint">规则在 api 规则之后、内置 block 规则之前生效；outboundTag 仅支持 direct / block；支持字段：type(只能是 field)、domain、ip、port、sourcePort、network、protocol、inboundTag、user、outboundTag、domainMatcher</span></div>
+  <details ${n.id?'':''} style="margin-bottom:12px">
+    <summary class="small muted" style="cursor:pointer;margin-bottom:10px">高级端口设置</summary>
+    <div class="grid2">
+      <div class="field"><label>公网端口</label><input name="public_port" type="number" value="${n.public_port||443}"></div>
+      <div class="field"><label>节点重置日 (0=全局)</label><input name="reset_day" type="number" min="0" max="31" value="${n.reset_day||0}"></div>
+      <div class="field"><label>ShadowTLS 本地端口</label><input name="shadowtls_port" type="number" value="${n.shadowtls_port||10444}"></div>
+      <div class="field"><label>Xray Reality 本地端口</label><input name="xray_reality_port" type="number" value="${n.xray_reality_port||10443}"></div>
+      <div class="field"><label>Xray SS 本地端口</label><input name="xray_ss_port" type="number" value="${n.xray_ss_port||10001}"></div>
+      <div class="field"><label>Xray API 端口</label><input name="xray_api_port" type="number" value="${n.xray_api_port||10085}"></div>
+    </div>
+  </details>
+  <label class="check"><input type="checkbox" name="enabled" ${n.id ? (n.enabled?'checked':'') : 'checked'}> 启用节点（关闭后 agent 会移除该节点全部用户）</label>`;
+}
+function readNodeForm(form, isEdit){
+  const fd = new FormData(form);
+  const num = k => Number(fd.get(k)||0);
+  const extraRoutes = (fd.get('extra_sni') || '').split(/\n/).map(l => l.trim()).filter(Boolean).map(l => {
+    const p = l.split(/[\s,]+/);
+    return {sni: p[0] || '', target: p[1] || ''};
+  }).filter(r => r.sni && r.target);
+  let xrayRules = [];
+  const rawRules = (fd.get('xray_rules') || '').trim();
+  if (rawRules) {
+    try { xrayRules = JSON.parse(rawRules); } catch(e) { throw new Error('Xray 自定义路由规则不是合法 JSON: ' + e.message); }
+    if (!Array.isArray(xrayRules)) throw new Error('Xray 自定义路由规则必须是 JSON 数组');
+  }
+  return {
+    name: fd.get('name'), public_host: fd.get('public_host'), public_port: num('public_port'),
+    reality_sni: fd.get('reality_sni'), reality_target: fd.get('reality_target'),
+    shadowtls_sni: fd.get('shadowtls_sni'), shadowtls_target: fd.get('shadowtls_target'),
+    shadowtls_password: isEdit && !fd.get('shadowtls_password') ? '' : fd.get('shadowtls_password'),
+    extra_sni_routes: extraRoutes, xray_custom_rules: xrayRules, reset_day: num('reset_day'),
+    shadowtls_port: num('shadowtls_port'), xray_reality_port: num('xray_reality_port'),
+    xray_ss_port: num('xray_ss_port'), xray_api_port: num('xray_api_port'),
+    api_url: fd.get('api_url') || '',
+    provider_quota_bytes: fd.get('provider_quota_gb') ? Math.round(Number(fd.get('provider_quota_gb')) * GB) : 0,
+    provider_reset_day: num('provider_reset_day'),
+    provider_reset_time: fd.get('provider_reset_time') || '00:00',
+    provider_count_mode: fd.get('provider_count_mode') || 'both',
+    provider_drain_percent: num('provider_drain_percent') || 90,
+    user_billing_factor: num('user_billing_factor'),
+    enabled: form.querySelector('[name=enabled]').checked,
+  };
+}
+function showTokenModal(title, token, extra=''){
+  openModal(title, `<p class="small muted" style="margin-top:0">${extra}</p><div class="token-box" id="token-val">${esc(token)}</div>`, `<button class="btn secondary" onclick="closeModal()">关闭</button><button class="btn" id="copy-token">复制</button>`);
+  $('#copy-token').onclick = () => { navigator.clipboard.writeText(token).then(()=>toast('已复制')).catch(()=>toast('复制失败', true)); };
+}
+
+async function renderNodes(root){
+  const nodes = await api('/api/nodes');
+  root.innerHTML = `
+    <div class="toolbar">
+      <div class="sub">HAProxy 按 SNI 分流到 Xray Reality 与 ShadowTLS；用户由 agent 通过 Xray API 热管理。</div>
+      <button class="btn" id="add-node">添加节点</button>
+    </div>
+    <div class="panel table-wrap">
+      <table><thead><tr><th>节点</th><th>SNI 路由</th><th>状态</th><th>用户</th><th>网卡流量（本周期）</th><th>操作</th></tr></thead><tbody>
+      ${nodes.map(n => `<tr>
+        <td><strong>${esc(n.name)}</strong><div class="mono small muted">${esc(n.public_host)}:${n.public_port}</div><div class="small muted">计费 ${esc((n.user_billing_factor>0?n.user_billing_factor:(n.provider_count_mode==='tx'||n.provider_count_mode==='rx'?100:200))/100)}x</div></td>
+        <td class="small"><div>Reality: <span class="mono">${esc(n.reality_sni)}</span></div><div>ShadowTLS: <span class="mono">${esc(n.shadowtls_sni)}</span></div></td>
+        <td>
+          <div><span class="badge ${n.online?'ok':''}"><span class="dot ${n.online?'on':''}"></span>${n.online?'在线':'离线'}</span></div>
+          ${n.status && n.status.message ? `<div class="small muted" style="margin-top:4px;max-width:220px;word-break:break-word">${esc(n.status.message)}</div>`:''}
+          ${n.enabled?'':'<div class="badge bad" style="margin-top:4px">节点已禁用</div>'}
+          ${n.drained?'<div class="badge warn" style="margin-top:4px">流量保护已 drain</div>':''}
+          ${n.status && (n.status.sync_peers||[]).some(p=>p.last_error)?'<div class="badge warn" style="margin-top:4px">节点同步异常</div>':''}
+        </td>
+        <td class="mono">${n.active_users}</td>
+        <td class="small"><div class="mono">↓ ${fmtBytes(n.nic_rx_cycle)} / ↑ ${fmtBytes(n.nic_tx_cycle)}</div><div class="muted">${n.provider_quota_bytes ? `配额 ${fmtBytes(n.provider_quota_bytes)} · ` : ''}下次重置 ${fmtDate(n.nic_next_reset)}</div></td>
+        <td><div class="actions">
+          <button class="btn secondary small" data-edit="${n.id}">编辑</button>
+          <button class="btn secondary small" data-bundle="${n.id}">配置</button>
+          <button class="btn secondary small" data-sync="${n.id}">同步状态</button>
+          <button class="btn secondary small" data-rotate="${n.id}">轮换 Token</button>
+          <button class="btn danger small" data-del="${n.id}">删除</button>
+        </div></td>
+      </tr>`).join('') || `<tr><td colspan="6"><div class="empty"><strong>还没有节点</strong>添加第一台 VPS，然后把生成的配置部署上去。</div></td></tr>`}
+      </tbody></table>
+    </div>`;
+  $('#add-node').onclick = () => openNodeForm(null);
+  $$('[data-edit]', root).forEach(b => b.onclick = () => openNodeForm(nodes.find(n => n.id == b.dataset.edit)));
+  $$('[data-sync]', root).forEach(b => b.onclick = () => openSyncModal(nodes.find(n => n.id == b.dataset.sync), nodes));
+  $$('[data-del]', root).forEach(b => b.onclick = async () => {
+    const n = nodes.find(x => x.id == b.dataset.del);
+    if (!confirm(`删除节点 ${n.name}？其流量记录也会被删除。`)) return;
+    try { await api(`/api/nodes/${n.id}`, {method:'DELETE'}); toast('节点已删除'); render(); } catch(e){ toast(e.message, true); }
+  });
+  $$('[data-rotate]', root).forEach(b => b.onclick = async () => {
+    const n = nodes.find(x => x.id == b.dataset.rotate);
+    if (!confirm(`轮换 ${n.name} 的 Agent Token？旧 token 立即失效。`)) return;
+    try { const r = await api(`/api/nodes/${n.id}/rotate-token`, {method:'POST'}); showTokenModal('新的 Agent Token', r.token, '请更新节点上的 /etc/alloy/agent.json 中的 token 并重启 alloy-agent。'); } catch(e){ toast(e.message, true); }
+  });
+  $$('[data-bundle]', root).forEach(b => b.onclick = async () => {
+    try {
+      const r = await api(`/api/nodes/${b.dataset.bundle}/bundle`);
+      openModal(`${nodes.find(x=>x.id==b.dataset.bundle).name} 静态配置`, `
+        <p class="small muted" style="margin-top:0">agent 开启 manage_static 后会自动写入以下文件；也可以手动部署。Xray 用户不写进静态配置，由 API 热添加。</p>
+        ${r.files.map(f => `<div class="small" style="margin-bottom:10px"><strong>${esc(f.path)}</strong> <span class="muted mono">mode ${esc(f.mode)}</span><pre class="code">${esc(f.content)}</pre></div>`).join('')}
+        <div class="small" style="margin-top:14px"><strong>agent.json 示例</strong><pre class="code">${esc(JSON.stringify(r.agent_config, null, 2))}</pre></div>`, `<button class="btn secondary" onclick="closeModal()">关闭</button>`, true);
+    } catch(e){ toast(e.message, true); }
+  });
+}
+
+function openSyncModal(node, nodes){
+  const st = node.status || {};
+  const peers = st.sync_peers || [];
+  const withStatus = nodes.filter(n => n.status && n.status.ledger_digest);
+  const digests = new Set(withStatus.map(n => n.status.ledger_digest));
+  const versions = new Set(nodes.filter(n => n.status && n.online).map(n => n.status.config_version));
+  const converged = withStatus.length > 0 && digests.size === 1 && versions.size <= 1;
+  const offline = nodes.filter(n => !n.online).map(n => n.name);
+  const nodeRows = nodes.map(n => {
+    const s = n.status || {};
+    return `<tr>
+      <td><strong>${esc(n.name)}</strong>${n.id === node.id ? ' <span class="badge ok">当前节点</span>' : ''}</td>
+      <td>${n.online ? '<span class="badge ok">在线</span>' : '<span class="badge bad">离线</span>'}</td>
+      <td class="mono">${s.config_version ?? '—'}</td>
+      <td class="mono">${s.ledger_entries ?? 0}</td>
+      <td class="mono" title="${esc(s.ledger_digest || '')}">${esc(shortDigest(s.ledger_digest))}</td>
+      <td class="mono small">${esc(s.epoch || '—')}</td>
+    </tr>`;
+  }).join('');
+  const peerRows = peers.map(p => `<tr>
+    <td><strong>${esc(p.name || ('node-' + p.node_id))}</strong><div class="mono small muted">${esc(p.api_url || '')}</div></td>
+    <td>${p.ok ? '<span class="badge ok">正常</span>' : '<span class="badge bad">失败</span>'}</td>
+    <td class="small"><div class="mono">${fmtDate(p.last_success)}</div><div class="muted">${fmtAgo(p.last_success)}</div></td>
+    <td class="small"><div class="mono">${fmtDate(p.last_attempt)}</div><div class="muted">${fmtAgo(p.last_attempt)}</div></td>
+    <td class="mono">${p.peer_config_version ?? '—'}</td>
+    <td class="mono">${p.peer_ledger_entries ?? '—'}</td>
+    <td class="mono" title="${esc(p.peer_ledger_digest || '')}">${esc(shortDigest(p.peer_ledger_digest))}</td>
+    <td class="small muted" style="max-width:220px;word-break:break-word">${esc(p.last_error || '')}</td>
+  </tr>`).join('');
+  const banner = withStatus.length === 0
+    ? '<p class="small muted" style="margin-top:0">还没有收到节点的账本摘要，请稍后刷新。</p>'
+    : converged
+      ? `<p class="small" style="margin-top:0"><span class="badge ok">账本与配置已收敛</span>${offline.length ? ` <span class="muted">离线节点：${esc(offline.join('、'))}</span>` : ''}</p>`
+      : `<p class="small" style="margin-top:0"><span class="badge warn">同步中 / 尚未完全收敛</span> <span class="muted">账本摘要不同或节点配置版本不一致；节点每 10s 同步一次，稍后刷新。</span>${offline.length ? ` <span class="muted">离线节点：${esc(offline.join('、'))}</span>` : ''}</p>`;
+  openModal(`${node.name} 节点间同步状态`, `
+    ${banner}
+    <div class="section-head"><h2>集群账本 / 配置对比</h2></div>
+    <div class="panel table-wrap" style="margin-bottom:16px">
+      <table><thead><tr><th>节点</th><th>状态</th><th>配置版本</th><th>账本条目</th><th>账本摘要</th><th>Epoch</th></tr></thead><tbody>${nodeRows}</tbody></table>
+    </div>
+    <div class="section-head"><h2>${esc(node.name)} 与各节点的最近同步</h2></div>
+    ${peers.length ? `<div class="panel table-wrap"><table><thead><tr><th>对端节点</th><th>结果</th><th>最后成功</th><th>最后尝试</th><th>对端配置版本</th><th>对端账本条目</th><th>对端摘要</th><th>错误</th></tr></thead><tbody>${peerRows}</tbody></table></div>` : '<p class="small muted">尚未发生同步或当前没有其他节点。Agent 默认每 10s 同步一次，启动后稍等再刷新。</p>'}
+    <p class="small muted" style="margin-bottom:0">本节点账本条目：<span class="mono">${st.ledger_entries ?? 0}</span>，本节点摘要：<span class="mono" title="${esc(st.ledger_digest || '')}">${esc(shortDigest(st.ledger_digest))}</span>。账本摘要一致表示各节点的合并账本快照已收敛。</p>`,
+    `<button class="btn secondary" id="sync-refresh">刷新</button><button class="btn secondary" onclick="closeModal()">关闭</button>`, true);
+  $('#sync-refresh').onclick = async () => {
+    try {
+      const fresh = await api('/api/nodes');
+      const cur = fresh.find(n => n.id === node.id);
+      if (cur) openSyncModal(cur, fresh);
+    } catch(e){ toast(e.message, true); }
+  };
+}
+
+function openNodeForm(node){
+  const isEdit = !!node;
+  const root = openModal(isEdit ? '编辑节点' : '添加节点', `<form id="node-form">${nodeFormHTML(node||{})}</form>`,
+    `<button class="btn secondary" type="button" onclick="closeModal()">取消</button><button class="btn" type="submit" form="node-form">${isEdit?'保存':'创建节点'}</button>`);
+  const form = $('#node-form', root);
+  form.onsubmit = async e => {
+    e.preventDefault();
+    try {
+      if (isEdit) { await api(`/api/nodes/${node.id}`, {method:'PUT', body: readNodeForm(form, true)}); toast('节点已更新'); closeModal(); render(); }
+      else {
+        const r = await api('/api/nodes', {method:'POST', body: readNodeForm(form, false)});
+        closeModal();
+        showTokenModal('节点已创建', r.token, `请妥善保存 ${r.node.name} 的 Agent Token，关闭后无法再次查看。`);
+        render();
+      }
+    } catch(err){ toast(err.message, true); }
+  };
+}
+
+/* ---------- users ---------- */
+function userFormHTML(u={}){
+  const quotaGB = u.quota_bytes ? +(u.quota_bytes / GB).toFixed(2) : '';
+  const exp = u.expires_at ? new Date(u.expires_at*1000).toISOString().slice(0,10) : '';
+  return `
+  <div class="grid2">
+    <div class="field"><label>用户名</label><input name="username" value="${esc(u.username||'')}" required placeholder="alice"></div>
+    <div class="field"><label>备注</label><input name="remark" value="${esc(u.remark||'')}" placeholder="可选"></div>
+  </div>
+  <div class="field"><label>用户中心登录密码</label><input name="password" type="password" autocomplete="new-password" placeholder="${u.id?'留空保持不变':'留空自动生成'}"><span class="hint">用户使用用户名 + 此密码登录 /user 获取订阅地址和查看各节点流量</span></div>
+  <div class="grid2">
+    <div class="field"><label>流量配额 (GB)</label><input name="quota_gb" type="number" step="0.01" min="0" value="${quotaGB}" placeholder="留空或 0 = 不限"></div>
+    <div class="field"><label>重置日 (0 = 使用全局)</label><input name="reset_day" type="number" min="0" max="31" value="${u.reset_day||0}"></div>
+  </div>
+  <div class="grid2">
+    <div class="field"><label>到期日</label><input name="expires" type="date" value="${exp}"><span class="hint">留空表示永不过期</span></div>
+    <div class="field"><label>&nbsp;</label><label class="check" style="margin-top:6px"><input type="checkbox" name="enabled" ${u.id ? (u.enabled?'checked':'') : 'checked'}> 启用用户</label></div>
+  </div>`;
+}
+function readUserForm(form){
+  const fd = new FormData(form);
+  const q = fd.get('quota_gb');
+  const exp = fd.get('expires');
+  return {
+    username: fd.get('username'), remark: fd.get('remark'), password: fd.get('password') || '',
+    enabled: form.querySelector('[name=enabled]').checked,
+    quota_bytes: q ? Math.round(Number(q) * GB) : 0,
+    reset_day: Number(fd.get('reset_day')||0),
+    expires_at: exp ? Math.floor(new Date(exp + 'T23:59:59').getTime()/1000) : 0,
+  };
+}
+
+async function renderUsers(root){
+  const users = await api('/api/users');
+  root.innerHTML = `
+    <div class="toolbar">
+      <div class="sub">每个用户拥有独立 UUID 与 SS2022 密钥；超额、到期或禁用后 agent 会在数秒内将其从节点移除。</div>
+      <button class="btn" id="add-user">添加用户</button>
+    </div>
+    <div class="panel table-wrap">
+      <table><thead><tr><th>ID</th><th>用户</th><th>状态</th><th>本账期流量 / 配额</th><th>重置</th><th>到期</th><th>操作</th></tr></thead><tbody>
+      ${users.map(u => {
+        const pct = u.quota_bytes ? Math.min(100, u.used_bytes / u.quota_bytes * 100) : 0;
+        const barCls = u.block_reason==='quota_exceeded' ? 'bad' : pct >= 80 ? 'warn' : '';
+        return `<tr>
+        <td class="mono muted">#${u.id}</td>
+        <td><strong>${esc(u.username)}</strong>${u.remark?`<div class="small muted">${esc(u.remark)}</div>`:''}</td>
+        <td>${u.blocked?`<span class="badge bad">${esc(reasonText(u.block_reason))}</span>`:'<span class="badge ok">正常</span>'}</td>
+        <td><div class="mono small">${fmtBytes(u.used_bytes)}${u.quota_bytes?` / ${fmtBytes(u.quota_bytes)}`:' / 不限'}</div>
+          ${u.quota_bytes?`<div class="bar" style="margin-top:5px"><i class="${barCls}" style="width:${pct}%"></i></div>`:''}
+          <div class="small muted">↓ ${fmtBytes(u.used_downlink)} ↑ ${fmtBytes(u.used_uplink)}</div></td>
+        <td class="small"><div class="mono">每月 ${u.effective_reset_day} 日</div><div class="muted">${fmtDate(u.next_reset)}</div></td>
+        <td class="small mono">${fmtDateOnly(u.expires_at)}</td>
+        <td><div class="actions">
+          <button class="btn secondary small" data-detail="${u.id}">详情</button>
+          <button class="btn secondary small" data-edit="${u.id}">编辑</button>
+          <button class="btn danger small" data-del="${u.id}">删除</button>
+        </div></td>
+      </tr>`; }).join('') || `<tr><td colspan="7"><div class="empty"><strong>还没有用户</strong>添加第一个用户后即可生成订阅链接。</div></td></tr>`}
+      </tbody></table>
+    </div>`;
+  $('#add-user').onclick = () => openUserForm(null);
+  $$('[data-edit]', root).forEach(b => b.onclick = () => openUserForm(users.find(u => u.id == b.dataset.edit)));
+  $$('[data-detail]', root).forEach(b => b.onclick = () => openUserDetail(b.dataset.detail));
+  $$('[data-del]', root).forEach(b => b.onclick = async () => {
+    const u = users.find(x => x.id == b.dataset.del);
+    if (!confirm(`删除用户 ${u.username}？其流量记录也会被删除。`)) return;
+    try { await api(`/api/users/${u.id}`, {method:'DELETE'}); toast('用户已删除'); render(); } catch(e){ toast(e.message, true); }
+  });
+}
+
+function openUserForm(user){
+  const isEdit = !!user;
+  const root = openModal(isEdit ? '编辑用户' : '添加用户', `<form id="user-form">${userFormHTML(user||{})}</form>`,
+    `<button class="btn secondary" type="button" onclick="closeModal()">取消</button><button class="btn" type="submit" form="user-form">${isEdit?'保存':'创建用户'}</button>`);
+  const form = $('#user-form', root);
+  form.onsubmit = async e => {
+    e.preventDefault();
+    try {
+      if (isEdit) { await api(`/api/users/${user.id}`, {method:'PUT', body: readUserForm(form)}); toast('用户已更新'); closeModal(); render(); }
+      else {
+        const r = await api('/api/users', {method:'POST', body: readUserForm(form)});
+        closeModal(); render();
+        if (r.initial_password) showUserCredentials(r.user.username, r.initial_password);
+        else toast('用户已创建');
+      }
+    } catch(err){ toast(err.message, true); }
+  };
+}
+
+function showUserCredentials(username, password){
+  const loginURL = location.origin + '/user';
+  openModal('用户已创建', `
+    <p class="small muted" style="margin-top:0">请把以下登录信息交给用户。密码只显示这一次。</p>
+    <dl class="kv">
+      <dt>用户中心</dt><dd>${esc(loginURL)}</dd>
+      <dt>用户名</dt><dd>${esc(username)}</dd>
+      <dt>初始密码</dt><dd id="new-user-pass">${esc(password)}</dd>
+    </dl>`,
+    `<button class="btn" id="copy-pass">复制密码</button><button class="btn secondary" id="copy-creds">复制登录信息</button><button class="btn secondary" onclick="closeModal()">关闭</button>`);
+  $('#copy-pass').onclick = () => {
+    navigator.clipboard.writeText(password).then(()=>toast('已复制密码')).catch(()=>toast('复制失败', true));
+  };
+  $('#copy-creds').onclick = () => {
+    const text = `Alloy 用户中心：${loginURL}\n用户名：${username}\n密码：${password}`;
+    navigator.clipboard.writeText(text).then(()=>toast('已复制')).catch(()=>toast('复制失败', true));
+  };
+}
+
+async function openUserDetail(id){
+  try {
+    const d = await api(`/api/users/${id}`);
+    const u = d.user;
+    const origin = location.origin;
+    const portalURL = origin + '/user';
+    const clashURL = origin + d.clash_path;
+    const surgeURL = origin + d.surge_path;
+    const v2raynURL = origin + d.v2rayn_path;
+    const protoRows = Object.entries(d.usage_by_protocol || {}).map(([p, v]) => `<tr><td class="mono">${esc(p)}</td><td class="mono">↓ ${fmtBytes(v.downlink)}</td><td class="mono">↑ ${fmtBytes(v.uplink)}</td></tr>`).join('') || `<tr><td colspan="3" class="muted">本账期暂无流量</td></tr>`;
+    openModal(`用户 ${u.username}`, `
+      <dl class="kv">
+        <dt>UUID</dt><dd>${esc(u.uuid)}</dd>
+        <dt>SS2022 用户密钥</dt><dd>${esc(u.ss_key)}</dd>
+        <dt>账期</dt><dd>${fmtDate(u.cycle_start)} → ${fmtDate(u.next_reset)}</dd>
+        <dt>本账期用量</dt><dd>${fmtBytes(u.used_bytes)}${u.quota_bytes?` / ${fmtBytes(u.quota_bytes)}`:''}</dd>
+        <dt>用户中心</dt><dd>${esc(portalURL)}</dd>
+        <dt>Clash</dt><dd>${esc(clashURL)}</dd>
+        <dt>Surge</dt><dd>${esc(surgeURL)}</dd>
+        <dt>v2rayN</dt><dd>${esc(v2raynURL)}</dd>
+      </dl>
+      <div class="actions" style="margin-bottom:16px">
+        <button class="btn small" id="copy-sub">复制 Clash 地址</button>
+        <button class="btn secondary small" id="copy-links">复制 Surge 地址</button>
+        <button class="btn secondary small" id="copy-v2rayn">复制 v2rayN 地址</button>
+      </div>
+      <div class="section-head"><h2>按协议流量（本账期）</h2></div>
+      <div class="panel table-wrap"><table><thead><tr><th>协议</th><th>下行</th><th>上行</th></tr></thead><tbody>${protoRows}</tbody></table></div>
+      <p class="small muted" style="margin-bottom:0">订阅链接有效期 30 分钟，用户需登录用户中心获取/续期。当前订阅仅包含 VLESS+Reality 节点，ShadowTLS 暂不开放。</p>`,
+      `<button class="btn secondary" onclick="closeModal()">关闭</button>`, true);
+    $('#copy-sub').onclick = () => navigator.clipboard.writeText(clashURL).then(()=>toast('已复制'));
+    $('#copy-links').onclick = () => navigator.clipboard.writeText(surgeURL).then(()=>toast('已复制'));
+    $('#copy-v2rayn').onclick = () => navigator.clipboard.writeText(v2raynURL).then(()=>toast('已复制'));
+  } catch(e){ toast(e.message, true); }
+}
+
+/* ---------- subscription templates ---------- */
+async function renderTemplates(root){
+  const d = await api('/api/templates');
+  const builtinClash = d.builtin_clash_template || '';
+  const builtinSurge = d.builtin_surge_template || '';
+  root.innerHTML = `
+    <div class="toolbar">
+      <div class="sub">管理员默认模板会被所有未自定义模板的普通用户使用；普通用户仍可在自己的用户中心覆盖为自己的模板。</div>
+    </div>
+    <div class="panel" style="padding:20px">
+      <div class="section-head">
+        <h2>Clash 默认模板</h2>
+        <span class="badge ${d.clash_is_custom?'warn':'ok'}">${d.clash_is_custom?'当前：自定义默认':'当前：内置默认'}</span>
+      </div>
+      <div class="small muted">占位符：<code>{{PROXIES}}</code>（完整 proxies 段，包含 <code>proxies:</code> 行）、<code>{{PROXY_NAMES}}</code>（节点名列表，不带方括号，用于 <code>proxies: [..., {{PROXY_NAMES}}]</code>）</div>
+      <textarea id="admin-tpl-clash" class="tpl-area" spellcheck="false"></textarea>
+
+      <div class="section-head" style="margin-top:20px">
+        <h2>Surge 默认模板</h2>
+        <span class="badge ${d.surge_is_custom?'warn':'ok'}">${d.surge_is_custom?'当前：自定义默认':'当前：内置默认'}</span>
+      </div>
+      <div class="small muted">占位符：<code>{{MANAGED_CONFIG}}</code>、<code>{{PROXY_LINES}}</code>、<code>{{PROXY_NAMES}}</code></div>
+      <textarea id="admin-tpl-surge" class="tpl-area" spellcheck="false"></textarea>
+
+      <div class="actions" style="margin-top:14px">
+        <button class="btn" id="admin-tpl-save">保存默认模板</button>
+        <button class="btn secondary" id="admin-tpl-fill">填入内置默认</button>
+        <button class="btn secondary" id="admin-tpl-reset">恢复内置默认</button>
+      </div>
+      <p class="small muted" style="margin-bottom:0">保存时校验必需占位符和 Clash YAML 语法；模板只影响之后的订阅生成，不需要重新生成用户 token。</p>
+    </div>`;
+  const taClash = $('#admin-tpl-clash'), taSurge = $('#admin-tpl-surge');
+  taClash.value = d.clash_template || '';
+  taSurge.value = d.surge_template || '';
+  $('#admin-tpl-fill').onclick = () => { taClash.value = builtinClash; taSurge.value = builtinSurge; };
+  $('#admin-tpl-save').onclick = async () => {
+    let c = taClash.value, s = taSurge.value;
+    if (c === builtinClash) c = '';
+    if (s === builtinSurge) s = '';
+    try {
+      await api('/api/templates', {method:'PUT', body: {clash_template: c, surge_template: s}});
+      toast('默认模板已保存');
+      render();
+    } catch(e){ toast(e.message, true); }
+  };
+  $('#admin-tpl-reset').onclick = async () => {
+    if (!confirm('恢复为系统内置默认模板？')) return;
+    try {
+      await api('/api/templates', {method:'PUT', body: {clash_template: '', surge_template: ''}});
+      toast('已恢复内置默认模板');
+      render();
+    } catch(e){ toast(e.message, true); }
+  };
+}
+
+/* ---------- settings ---------- */
+async function renderSettings(root){
+  const s = await api('/api/settings');
+  root.innerHTML = `
+    <div class="panel" style="max-width:620px;padding:20px">
+      <form id="settings-form">
+        <div class="grid2">
+          <div class="field"><label>默认流量重置日</label><input name="default_reset_day" type="number" min="1" max="31" value="${esc(s.default_reset_day)}" required><span class="hint">每月该日 00:00 切换账期（用户/节点可单独覆盖）</span></div>
+          <div class="field"><label>时区</label><input name="timezone" value="${esc(s.timezone)}" list="tz-list" required>
+            <datalist id="tz-list"><option value="Asia/Shanghai"><option value="Asia/Tokyo"><option value="UTC"><option value="Europe/Berlin"><option value="America/Los_Angeles"></datalist>
+            <span class="hint">IANA 时区名，如 Asia/Shanghai</span></div>
+        </div>
+        <button class="btn" type="submit">保存设置</button>
+      </form>
+      <p class="small muted" style="margin-bottom:0">Controller 版本：<span class="mono">${esc(s.version||'dev')}</span></p>
+    </div>`;
+  $('#settings-form').onsubmit = async e => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api('/api/settings', {method:'PUT', body: {default_reset_day: Number(fd.get('default_reset_day')), timezone: fd.get('timezone')}});
+      toast('设置已保存'); render();
+    } catch(err){ toast(err.message, true); }
+  };
+}
+
+/* ---------- boot ---------- */
+$('#login-form').onsubmit = async e => {
+  e.preventDefault();
+  try {
+    await api('/api/login', {method:'POST', body: {username: $('#lg-user').value, password: $('#lg-pass').value}});
+    const me = await api('/api/me');
+    state.me = me; $('#who-username').textContent = me.username; $('#side-version').textContent = 'v' + (me.version||'dev');
+    showApp(); setView('overview');
+  } catch(err){ toast(err.message, true); }
+};
+$('#logout-btn').onclick = async () => { try { await api('/api/logout', {method:'POST'}); } catch(e){} showLogin(); };
+$$('#nav button').forEach(b => b.onclick = () => { location.hash = '#/' + b.dataset.view; });
+window.addEventListener('hashchange', () => {
+  const v = (location.hash || '#/overview').replace('#/','') || 'overview';
+  if (['overview','nodes','users','templates','settings'].includes(v)) setView(v);
+});
+window.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+(async function init(){
+  try {
+    const me = await api('/api/me');
+    state.me = me; $('#who-username').textContent = me.username; $('#side-version').textContent = 'v' + (me.version||'dev');
+    showApp();
+    const v = (location.hash || '#/overview').replace('#/','') || 'overview';
+    setView(['overview','nodes','users','templates','settings'].includes(v) ? v : 'overview');
+  } catch(e){ showLogin(); }
+})();
+</script>
+</body>
+</html>

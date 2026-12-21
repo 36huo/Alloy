@@ -1,0 +1,16 @@
+[Unit]
+Description=Xray Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/xray run -c /usr/local/etc/xray/config.json
+Environment=XRAY_LOCATION_ASSET=/usr/local/share/xray
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=1048576
+LimitNPROC=1000000
+
+[Install]
+WantedBy=multi-user.target

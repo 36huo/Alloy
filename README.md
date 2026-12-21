@@ -1,0 +1,85 @@
+# Alloy
+
+面向小内存 VPS（最低 384MB）的 Xray 多节点管理方案，不使用 Docker。
+
+## 架构
+
+- **节点数据面**：HAProxy 按 SNI 分流到 Xray Reality 与 ShadowTLS；ShadowTLS 落地到 Xray 的 Shadowsocks 2022 inbound，用户统一由 Xray 热管理。
+- **节点 Agent**：暴露窄 API（健康、配置、静态文件、用量、节点间同步）；本地维护期望配置、Xray 用户、流量账本和节点流量预算。
+- **分布式记账（AP）**：每个节点只记录本机流量，使用 G-Counter（按 origin/epoch/user/cycle/protocol 取 max 合并）并通过节点间全量快照同步最终一致；配额按合并视图在各节点本地近似执行，允许轻微花超。
+- **可选 Leader / Controller**：负责面板、配置签发（版本号 + HMAC 签名）、向节点推送配置、拉取用量用于展示和订阅生成。Leader 离线时，节点继续用最后一份配置服务、继续记账并与同伴同步；Leader 恢复后继续下发新配置。
+
+```
+                ┌────────────── Leader / Controller（可离线）──────────────┐
+                │ 面板/API  SQLite  签名配置 轮询节点健康/用量  订阅生成  │
+                └───────────────┬─────────────────────────────────────────┘
+                                │ HTTP(node token) 推配置/静态、拉用量
+          ┌─────────────────────┼─────────────────────┐
+          ▼                     ▼                     ▼
+ ┌─────────────────┐   ┌─────────────────┐   ┌─────────────────┐
+ │ 节点 A agent     │◄─►│ 节点 B agent     │◄─►│ 节点 C agent     │
+ │ Xray+HAProxy+ST │   │ Xray+HAProxy+ST │   │ Xray+HAProxy+ST │
+ └─────────────────┘   └─────────────────┘   └─────────────────┘
+        节点间 HTTP /v1/sync：交换签名配置 + G-Counter 账本快照
+```
+
+## 快速体验（无需 VPS）
+
+```bash
+make build
+
+# 终端 1：启动 Controller（Leader）
+./bin/alloy-controller --listen 127.0.0.1:8080 --data ./data/alloy.db \
+  --admin-user admin --admin-password admin --poll 1s
+
+# 浏览器打开 http://127.0.0.1:8080，登录后添加节点：
+#   - 公网地址随意填，管理 API 地址填 http://127.0.0.1:8848
+# 创建后点“配置”可以拿到包含 node_id / api_token / cluster_secret 的 agent.json。
+
+# 终端 2：启动 mock Agent（模拟 Xray 和流量）
+./bin/alloy-agent --config /tmp/agent.json --listen 127.0.0.1:8848 --state-dir ./data/agent \
+  --mock --mock-traffic --stats 1s --reconcile 1s --sync 1s
+```
+
+也可以在 UI 中添加用户，几秒内 agent 会接收签名配置并把用户推入模拟 Xray；面板展示的用量由 Controller 周期拉取节点账本得到。
+
+## 构建与测试
+
+```bash
+make build       # 生成 bin/alloy-controller 与 bin/alloy-agent
+make test        # 单元测试 + 分布式端到端测试
+```
+
+真实组件联调（可选）：
+
+```bash
+XRAY_BIN=/path/to/xray ST_BIN=/path/to/shadow-tls \
+HAPROXY_BIN=/path/to/haproxy LD_LIBRARY_PATH=/path/to/liblua \
+go test ./internal/xrayapi -v -run TestReal
+```
+
+## 目录
+
+- `cmd/controller`、`cmd/agent`
+- `internal/model`：数据结构、账期计算、配置签名校验
+- `internal/ledger`：G-Counter CRDT 账本
+- `internal/configgen`：Xray / HAProxy / shadow-tls 静态配置渲染
+- `internal/store`：SQLite 存储
+- `internal/xrayapi`：Xray gRPC 客户端与 Mock
+- `internal/agent`：节点 API、本地记账、同伴同步、配额近似判断、静态配置应用
+- `internal/controller`：面板 API、节点轮询、订阅生成、内嵌 Web 面板
+- `deploy/`、`docs/`
+
+## 新 VPS 一句话部署
+
+先在 Controller 面板或数据库拿到 `cluster_secret`，然后在新 VPS（Ubuntu、root）执行：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/36huo/Alloy/main/deploy.sh | \
+  sudo ALLOY_CONTROLLER=http://<controller>:8081 ALLOY_CLUSTER_SECRET=<cluster_secret> \
+  bash -s -- --name node-tokyo-1 --reality-sni www.microsoft.com --shadowtls-sni www.cloudflare.com
+```
+
+脚本会自动安装 haproxy / Xray / shadow-tls / alloy-agent，向 Controller 注册节点并生成该 VPS 独立的 `node_id` 和 `api_token`，写入 `/etc/alloy/agent.json`，然后启动 Agent。之后 Controller 会自动下发静态配置。
+
+部署说明见 [docs/DEPLOY.md](docs/DEPLOY.md)。

@@ -1,0 +1,726 @@
+package controller
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"net"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/curve25519"
+
+	"alloy/internal/configgen"
+	"alloy/internal/model"
+)
+
+type nodeRequest struct {
+	Name                 string           `json:"name"`
+	PublicHost           string           `json:"public_host"`
+	PublicPort           int              `json:"public_port"`
+	RealitySNI           string           `json:"reality_sni"`
+	RealityTarget        string           `json:"reality_target"`
+	ShadowTLSSNI         string           `json:"shadowtls_sni"`
+	ShadowTLSTarget      string           `json:"shadowtls_target"`
+	ShadowTLSPassword    string           `json:"shadowtls_password"`
+	FallbackTarget       string           `json:"fallback_target"`
+	ExtraSNIRoutes       []model.SNIRoute `json:"extra_sni_routes"`
+	XrayCustomRules      []map[string]any `json:"xray_custom_rules"`
+	ResetDay             int              `json:"reset_day"`
+	Enabled              *bool            `json:"enabled"`
+	ShadowTLSPort        int              `json:"shadowtls_port"`
+	XrayRealityPort      int              `json:"xray_reality_port"`
+	XraySSPort           int              `json:"xray_ss_port"`
+	XrayAPIPort          int              `json:"xray_api_port"`
+	APIURL               string           `json:"api_url"`
+	ProviderQuotaBytes   int64            `json:"provider_quota_bytes"`
+	ProviderResetDay     int              `json:"provider_reset_day"`
+	ProviderResetTime    string           `json:"provider_reset_time"`
+	ProviderCountMode    string           `json:"provider_count_mode"`
+	ProviderDrainPercent int              `json:"provider_drain_percent"`
+	UserBillingFactor    int              `json:"user_billing_factor"`
+}
+
+var resetTimeRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+
+func normalizeNodePolicy(req *nodeRequest) error {
+	req.APIURL = strings.TrimSpace(req.APIURL)
+	if req.APIURL != "" && !strings.HasPrefix(req.APIURL, "http://") && !strings.HasPrefix(req.APIURL, "https://") {
+		return fmt.Errorf("api_url must start with http:// or https://")
+	}
+	if req.ProviderQuotaBytes < 0 {
+		return fmt.Errorf("provider_quota_bytes must be >= 0")
+	}
+	if req.ProviderResetDay < 0 || req.ProviderResetDay > 31 {
+		return fmt.Errorf("provider_reset_day must be 0..31")
+	}
+	if req.ProviderResetTime == "" {
+		req.ProviderResetTime = "00:00"
+	}
+	if !resetTimeRe.MatchString(req.ProviderResetTime) {
+		return fmt.Errorf("provider_reset_time must be HH:MM")
+	}
+	if req.ProviderCountMode == "" {
+		req.ProviderCountMode = "both"
+	}
+	switch req.ProviderCountMode {
+	case "both", "tx", "rx":
+	default:
+		return fmt.Errorf("provider_count_mode must be both, tx or rx")
+	}
+	if req.ProviderDrainPercent == 0 {
+		req.ProviderDrainPercent = 90
+	}
+	if req.ProviderDrainPercent < 1 || req.ProviderDrainPercent > 100 {
+		return fmt.Errorf("provider_drain_percent must be 1..100")
+	}
+	if req.UserBillingFactor < 0 || req.UserBillingFactor > 1000 {
+		return fmt.Errorf("user_billing_factor must be 0..1000 (percent, 0 = auto)")
+	}
+	return nil
+}
+
+func genRealityKeypair() (priv, pub string, err error) {
+	p := make([]byte, 32)
+	if _, err := cryptoRandRead(p); err != nil {
+		return "", "", err
+	}
+	q, err := curve25519.X25519(p, curve25519.Basepoint)
+	if err != nil {
+		return "", "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(p), base64.RawURLEncoding.EncodeToString(q), nil
+}
+
+func normalizeXrayRules(in []map[string]any) []map[string]any {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(in))
+	for _, r := range in {
+		if r == nil || len(r) == 0 {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func normalizeSNIRoutes(in []model.SNIRoute) []model.SNIRoute {
+	out := make([]model.SNIRoute, 0, len(in))
+	for _, r := range in {
+		sni := strings.TrimSpace(r.SNI)
+		target := strings.TrimSpace(r.Target)
+		if sni == "" || target == "" {
+			continue
+		}
+		out = append(out, model.SNIRoute{SNI: sni, Target: target})
+	}
+	return out
+}
+
+func (s *Server) nodeByID(r *http.Request) (*model.Node, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return nil, fmt.Errorf("bad id")
+	}
+	n, err := s.store.GetNode(id)
+	if err != nil {
+		return nil, err
+	}
+	if n == nil {
+		return nil, fmt.Errorf("not found")
+	}
+	return n, nil
+}
+
+func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
+	var req nodeRequest
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	req.PublicHost = strings.TrimSpace(req.PublicHost)
+	req.RealitySNI = strings.TrimSpace(req.RealitySNI)
+	req.ShadowTLSSNI = strings.TrimSpace(req.ShadowTLSSNI)
+	if req.PublicPort == 0 {
+		req.PublicPort = 443
+	}
+	if req.RealityTarget == "" && req.RealitySNI != "" {
+		req.RealityTarget = req.RealitySNI + ":443"
+	}
+	if req.ShadowTLSTarget == "" && req.ShadowTLSSNI != "" {
+		req.ShadowTLSTarget = req.ShadowTLSSNI + ":443"
+	}
+	if req.ShadowTLSPort == 0 {
+		req.ShadowTLSPort = 10444
+	}
+	if req.XrayRealityPort == 0 {
+		req.XrayRealityPort = 10443
+	}
+	if req.XraySSPort == 0 {
+		req.XraySSPort = 10001
+	}
+	if req.XrayAPIPort == 0 {
+		req.XrayAPIPort = 10085
+	}
+	if req.APIURL == "" && req.PublicHost != "" {
+		req.APIURL = "http://" + net.JoinHostPort(req.PublicHost, "8848")
+	}
+	if err := normalizeNodePolicy(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	priv, pub, err := genRealityKeypair()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if req.ShadowTLSPassword == "" {
+		req.ShadowTLSPassword = randToken(24)
+	}
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	n := &model.Node{
+		Name:                 req.Name,
+		PublicHost:           req.PublicHost,
+		PublicPort:           req.PublicPort,
+		RealitySNI:           req.RealitySNI,
+		RealityTarget:        req.RealityTarget,
+		RealityPrivateKey:    priv,
+		RealityPublicKey:     pub,
+		RealityShortID:       hex.EncodeToString(randBytes(8)),
+		ShadowTLSSNI:         req.ShadowTLSSNI,
+		ShadowTLSTarget:      req.ShadowTLSTarget,
+		ShadowTLSPassword:    req.ShadowTLSPassword,
+		ShadowTLSPort:        req.ShadowTLSPort,
+		XrayRealityPort:      req.XrayRealityPort,
+		XraySSPort:           req.XraySSPort,
+		XrayAPIPort:          req.XrayAPIPort,
+		SSMethod:             model.SSMethod,
+		SSServerPSK:          base64.StdEncoding.EncodeToString(randBytes(model.SSKeyBytes)),
+		FallbackTarget:       strings.TrimSpace(req.FallbackTarget),
+		ExtraSNIRoutes:       normalizeSNIRoutes(req.ExtraSNIRoutes),
+		XrayCustomRules:      normalizeXrayRules(req.XrayCustomRules),
+		ResetDay:             req.ResetDay,
+		Enabled:              enabled,
+		APIURL:               req.APIURL,
+		APIToken:             randToken(32),
+		ProviderQuotaBytes:   req.ProviderQuotaBytes,
+		ProviderResetDay:     req.ProviderResetDay,
+		ProviderResetTime:    req.ProviderResetTime,
+		ProviderCountMode:    req.ProviderCountMode,
+		ProviderDrainPercent: req.ProviderDrainPercent,
+		UserBillingFactor:    req.UserBillingFactor,
+	}
+	if err := configgen.ValidateNode(n); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_, hash, err := configgen.RenderStatic(n)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	n.StaticHash = hash
+	if _, err := s.store.CreateNode(n); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.bumpConfigVersion()
+	s.store.AddAudit(adminFrom(r).Username, "node.create", fmt.Sprintf("node %d %s", n.ID, n.Name))
+	writeJSON(w, http.StatusOK, map[string]any{"node": n, "token": n.APIToken})
+}
+
+func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
+	n, err := s.nodeByID(r)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "node not found")
+		return
+	}
+	var req nodeRequest
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	req.PublicHost = strings.TrimSpace(req.PublicHost)
+	req.RealitySNI = strings.TrimSpace(req.RealitySNI)
+	req.ShadowTLSSNI = strings.TrimSpace(req.ShadowTLSSNI)
+	if req.PublicPort == 0 {
+		req.PublicPort = n.PublicPort
+	}
+	if req.RealityTarget == "" && req.RealitySNI != "" {
+		req.RealityTarget = req.RealitySNI + ":443"
+	}
+	if req.ShadowTLSTarget == "" && req.ShadowTLSSNI != "" {
+		req.ShadowTLSTarget = req.ShadowTLSSNI + ":443"
+	}
+	if req.ShadowTLSPort == 0 {
+		req.ShadowTLSPort = n.ShadowTLSPort
+	}
+	if req.XrayRealityPort == 0 {
+		req.XrayRealityPort = n.XrayRealityPort
+	}
+	if req.XraySSPort == 0 {
+		req.XraySSPort = n.XraySSPort
+	}
+	if req.XrayAPIPort == 0 {
+		req.XrayAPIPort = n.XrayAPIPort
+	}
+	if strings.TrimSpace(req.APIURL) == "" {
+		req.APIURL = n.APIURL
+	}
+	if err := normalizeNodePolicy(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	n.Name = req.Name
+	n.PublicHost = req.PublicHost
+	n.PublicPort = req.PublicPort
+	n.RealitySNI = req.RealitySNI
+	n.RealityTarget = req.RealityTarget
+	n.ShadowTLSSNI = req.ShadowTLSSNI
+	n.ShadowTLSTarget = req.ShadowTLSTarget
+	if req.ShadowTLSPassword != "" {
+		n.ShadowTLSPassword = req.ShadowTLSPassword
+	}
+	n.ShadowTLSPort = req.ShadowTLSPort
+	n.XrayRealityPort = req.XrayRealityPort
+	n.XraySSPort = req.XraySSPort
+	n.XrayAPIPort = req.XrayAPIPort
+	n.FallbackTarget = strings.TrimSpace(req.FallbackTarget)
+	n.ExtraSNIRoutes = normalizeSNIRoutes(req.ExtraSNIRoutes)
+	n.XrayCustomRules = normalizeXrayRules(req.XrayCustomRules)
+	n.ResetDay = req.ResetDay
+	if req.Enabled != nil {
+		n.Enabled = *req.Enabled
+	}
+	n.APIURL = req.APIURL
+	n.ProviderQuotaBytes = req.ProviderQuotaBytes
+	n.ProviderResetDay = req.ProviderResetDay
+	n.ProviderResetTime = req.ProviderResetTime
+	n.ProviderCountMode = req.ProviderCountMode
+	n.ProviderDrainPercent = req.ProviderDrainPercent
+	n.UserBillingFactor = req.UserBillingFactor
+	if err := configgen.ValidateNode(n); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_, hash, err := configgen.RenderStatic(n)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	n.StaticHash = hash
+	if err := s.store.UpdateNode(n); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.bumpConfigVersion()
+	s.store.AddAudit(adminFrom(r).Username, "node.update", fmt.Sprintf("node %d %s", n.ID, n.Name))
+	writeJSON(w, http.StatusOK, map[string]any{"node": n})
+}
+
+func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
+	n, err := s.nodeByID(r)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "node not found")
+		return
+	}
+	if err := s.store.DeleteNode(n.ID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.bumpConfigVersion()
+	s.store.AddAudit(adminFrom(r).Username, "node.delete", fmt.Sprintf("node %d %s", n.ID, n.Name))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleRotateNodeToken(w http.ResponseWriter, r *http.Request) {
+	n, err := s.nodeByID(r)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "node not found")
+		return
+	}
+	token := randToken(32)
+	if err := s.store.UpdateNodeAPIToken(n.ID, token); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.store.AddAudit(adminFrom(r).Username, "node.rotate_token", fmt.Sprintf("node %d %s", n.ID, n.Name))
+	writeJSON(w, http.StatusOK, map[string]any{"token": token})
+}
+
+func (s *Server) handleNodeBundle(w http.ResponseWriter, r *http.Request) {
+	node, err := s.nodeByID(r)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "node not found")
+		return
+	}
+	files, hash, err := configgen.RenderStatic(node)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	secret, _ := s.store.ClusterSecret()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"node_id":     node.ID,
+		"static_hash": hash,
+		"files":       files,
+		"agent_config": map[string]any{
+			"node_id":             node.ID,
+			"api_token":           node.APIToken,
+			"cluster_secret":      secret,
+			"listen":              "0.0.0.0:8848",
+			"state_dir":           "/var/lib/alloy",
+			"xray_api":            "127.0.0.1:10085",
+			"reconcile_interval":  "5s",
+			"stats_interval":      "30s",
+			"sync_interval":       "10s",
+			"manage_static":       true,
+			"xray_config_path":    configgen.XrayConfigPath,
+			"haproxy_config_path": configgen.HaproxyConfigPath,
+			"shadowtls_args_path": configgen.ShadowTLSArgsPath,
+			"xray_service":        "xray",
+			"haproxy_service":     "haproxy",
+			"shadowtls_service":   "shadowtls",
+		},
+	})
+}
+
+func (s *Server) handleListNodes(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	nvs, _, err := s.nodeViews(now)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, nvs)
+}
+
+func (s *Server) handleGetNode(w http.ResponseWriter, r *http.Request) {
+	n, err := s.nodeByID(r)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "node not found")
+		return
+	}
+	nvs, _, err := s.nodeViews(time.Now())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	for _, nv := range nvs {
+		if nv.ID == n.ID {
+			writeJSON(w, http.StatusOK, nv)
+			return
+		}
+	}
+	writeErr(w, http.StatusNotFound, "node not found")
+}
+
+// ---- users ----
+
+type userRequest struct {
+	Username   string `json:"username"`
+	Remark     string `json:"remark"`
+	Password   string `json:"password"`
+	Enabled    *bool  `json:"enabled"`
+	QuotaBytes int64  `json:"quota_bytes"`
+	ResetDay   int    `json:"reset_day"`
+	ExpiresAt  int64  `json:"expires_at"`
+}
+
+func validateUserReq(req *userRequest) error {
+	req.Username = strings.TrimSpace(req.Username)
+	if req.Username == "" {
+		return fmt.Errorf("username is required")
+	}
+	if len(req.Username) > 64 {
+		return fmt.Errorf("username too long")
+	}
+	if req.QuotaBytes < 0 {
+		return fmt.Errorf("quota_bytes must be >= 0")
+	}
+	if req.ResetDay < 0 || req.ResetDay > 31 {
+		return fmt.Errorf("reset_day must be 0..31")
+	}
+	if req.ExpiresAt < 0 {
+		return fmt.Errorf("expires_at must be >= 0")
+	}
+	if req.Password != "" && (len(req.Password) < 6 || len(req.Password) > 128) {
+		return fmt.Errorf("password length must be 6..128")
+	}
+	return nil
+}
+
+func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	var req userRequest
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if err := validateUserReq(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	password := req.Password
+	generated := false
+	if password == "" {
+		password = randToken(9)
+		generated = true
+	}
+	pwHash, err := hashPassword(password)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	u := &model.User{
+		Username:     req.Username,
+		Remark:       strings.TrimSpace(req.Remark),
+		UUID:         newUUIDv4(),
+		SSKey:        base64.StdEncoding.EncodeToString(randBytes(model.SSKeyBytes)),
+		SubToken:     randToken(24),
+		SubExpiresAt: 0,
+		PasswordHash: pwHash,
+		Enabled:      enabled,
+		QuotaBytes:   req.QuotaBytes,
+		ResetDay:     req.ResetDay,
+		ExpiresAt:    req.ExpiresAt,
+	}
+	if _, err := s.store.CreateUser(u); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.bumpConfigVersion()
+	s.store.AddAudit(adminFrom(r).Username, "user.create", fmt.Sprintf("user %d %s", u.ID, u.Username))
+	resp := map[string]any{}
+	if generated {
+		resp["initial_password"] = password
+		resp["password_generated"] = true
+	}
+	views, _ := s.computeUserViews(time.Now())
+	for _, v := range views {
+		if v.ID == u.ID {
+			resp["user"] = v
+			writeJSON(w, http.StatusOK, resp)
+			return
+		}
+	}
+	resp["user"] = u
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	u, err := s.store.GetUser(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if u == nil {
+		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	var req userRequest
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if err := validateUserReq(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	u.Username = req.Username
+	u.Remark = strings.TrimSpace(req.Remark)
+	u.QuotaBytes = req.QuotaBytes
+	u.ResetDay = req.ResetDay
+	u.ExpiresAt = req.ExpiresAt
+	passwordChanged := false
+	if req.Password != "" {
+		pwHash, err := hashPassword(req.Password)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		u.PasswordHash = pwHash
+		passwordChanged = true
+	}
+	if req.Enabled != nil {
+		u.Enabled = *req.Enabled
+	}
+	if err := s.store.UpdateUser(u); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if passwordChanged {
+		_ = s.store.DeleteUserSessions(u.ID)
+	}
+	s.bumpConfigVersion()
+	s.store.AddAudit(adminFrom(r).Username, "user.update", fmt.Sprintf("user %d %s", u.ID, u.Username))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	_ = s.store.DeleteUserSessions(id)
+	if err := s.store.DeleteUser(id); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.bumpConfigVersion()
+	s.store.AddAudit(adminFrom(r).Username, "user.delete", fmt.Sprintf("user %d", id))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
+	views, err := s.computeUserViews(time.Now())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, views)
+}
+
+func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	now := time.Now()
+	views, err := s.computeUserViews(now)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var view *model.UserView
+	for i := range views {
+		if views[i].ID == id {
+			v := views[i]
+			view = &v
+			break
+		}
+	}
+	if view == nil {
+		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	loc := s.store.Timezone()
+	start := time.Unix(view.CycleStart, 0).In(loc)
+	byProto := s.usage.SumUserCycleProtocol(id, model.CycleKey(start))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user":              view,
+		"usage_by_protocol": byProto,
+		"clash_path":        "/api/sub/" + view.SubToken + "/clash",
+		"surge_path":        "/api/sub/" + view.SubToken + "/surge",
+		"v2rayn_path":       "/api/sub/" + view.SubToken + "/v2rayn",
+	})
+}
+
+// ---- settings / overview ----
+
+func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	def := s.store.DefaultResetDay()
+	tz, _ := s.store.GetSetting("timezone")
+	if tz == "" {
+		tz = "Asia/Shanghai"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"default_reset_day": def,
+		"timezone":          tz,
+		"version":           s.version,
+	})
+}
+
+func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		DefaultResetDay int    `json:"default_reset_day"`
+		Timezone        string `json:"timezone"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if req.DefaultResetDay < 1 || req.DefaultResetDay > 31 {
+		writeErr(w, http.StatusBadRequest, "default_reset_day must be 1..31")
+		return
+	}
+	if req.Timezone == "" {
+		req.Timezone = "Asia/Shanghai"
+	}
+	if _, err := time.LoadLocation(req.Timezone); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid timezone")
+		return
+	}
+	if err := s.store.SetSetting("default_reset_day", strconv.Itoa(req.DefaultResetDay)); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := s.store.SetSetting("timezone", req.Timezone); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.bumpConfigVersion()
+	s.store.AddAudit(adminFrom(r).Username, "settings.update", fmt.Sprintf("reset_day=%d tz=%s", req.DefaultResetDay, req.Timezone))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	nvs, views, err := s.nodeViews(now)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	online := 0
+	for _, n := range nvs {
+		if n.Online {
+			online++
+		}
+	}
+	active, blocked := 0, 0
+	var used int64
+	for _, v := range views {
+		if v.Blocked {
+			blocked++
+		} else {
+			active++
+		}
+		used += v.UsedBytes
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version":                   s.version,
+		"time":                      now.Unix(),
+		"nodes_total":               len(nvs),
+		"nodes_online":              online,
+		"users_total":               len(views),
+		"users_active":              active,
+		"users_blocked":             blocked,
+		"usage_current_cycle_bytes": used,
+	})
+}
+
+func sha256BytesHex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}

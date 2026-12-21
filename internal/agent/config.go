@@ -1,0 +1,166 @@
+package agent
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"time"
+)
+
+type Config struct {
+	NodeID            int64         `json:"node_id"`
+	APIToken          string        `json:"api_token"`
+	ClusterSecret     string        `json:"cluster_secret"`
+	Listen            string        `json:"listen"`
+	StateDir          string        `json:"state_dir"`
+	XrayAPI           string        `json:"xray_api"`
+	ReconcileInterval time.Duration `json:"-"`
+	StatsInterval     time.Duration `json:"-"`
+	SyncInterval      time.Duration `json:"-"`
+	ManageStatic      bool          `json:"manage_static"`
+	XrayConfigPath    string        `json:"xray_config_path"`
+	HaproxyConfigPath string        `json:"haproxy_config_path"`
+	ShadowTLSArgsPath string        `json:"shadowtls_args_path"`
+	XrayService       string        `json:"xray_service"`
+	HaproxyService    string        `json:"haproxy_service"`
+	ShadowTLSService  string        `json:"shadowtls_service"`
+	Mock              bool          `json:"mock"`
+	MockTraffic       bool          `json:"mock_traffic"`
+	Version           string        `json:"-"`
+}
+
+type fileConfig struct {
+	NodeID            int64  `json:"node_id"`
+	APIToken          string `json:"api_token"`
+	ClusterSecret     string `json:"cluster_secret"`
+	Listen            string `json:"listen"`
+	StateDir          string `json:"state_dir"`
+	XrayAPI           string `json:"xray_api"`
+	ReconcileInterval string `json:"reconcile_interval"`
+	StatsInterval     string `json:"stats_interval"`
+	SyncInterval      string `json:"sync_interval"`
+	ManageStatic      bool   `json:"manage_static"`
+	XrayConfigPath    string `json:"xray_config_path"`
+	HaproxyConfigPath string `json:"haproxy_config_path"`
+	ShadowTLSArgsPath string `json:"shadowtls_args_path"`
+	XrayService       string `json:"xray_service"`
+	HaproxyService    string `json:"haproxy_service"`
+	ShadowTLSService  string `json:"shadowtls_service"`
+	Mock              bool   `json:"mock"`
+	MockTraffic       bool   `json:"mock_traffic"`
+}
+
+func DefaultConfig() Config {
+	return Config{
+		Listen:            ":8848",
+		StateDir:          "/var/lib/alloy",
+		XrayAPI:           "127.0.0.1:10085",
+		ReconcileInterval: 5 * time.Second,
+		StatsInterval:     30 * time.Second,
+		SyncInterval:      10 * time.Second,
+		XrayConfigPath:    "/usr/local/etc/xray/config.json",
+		HaproxyConfigPath: "/etc/haproxy/haproxy.cfg",
+		ShadowTLSArgsPath: "/etc/alloy/shadowtls.args",
+		XrayService:       "xray",
+		HaproxyService:    "haproxy",
+		ShadowTLSService:  "shadowtls",
+	}
+}
+
+func LoadConfig(path string) (Config, error) {
+	cfg := DefaultConfig()
+	if path != "" {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return cfg, err
+		}
+		var fc fileConfig
+		if err := json.Unmarshal(b, &fc); err != nil {
+			return cfg, fmt.Errorf("parse config: %w", err)
+		}
+		cfg.NodeID = fc.NodeID
+		if fc.APIToken != "" {
+			cfg.APIToken = fc.APIToken
+		}
+		if fc.ClusterSecret != "" {
+			cfg.ClusterSecret = fc.ClusterSecret
+		}
+		if fc.Listen != "" {
+			cfg.Listen = fc.Listen
+		}
+		if fc.StateDir != "" {
+			cfg.StateDir = fc.StateDir
+		}
+		if fc.XrayAPI != "" {
+			cfg.XrayAPI = fc.XrayAPI
+		}
+		if fc.ReconcileInterval != "" {
+			d, err := time.ParseDuration(fc.ReconcileInterval)
+			if err != nil {
+				return cfg, fmt.Errorf("reconcile_interval: %w", err)
+			}
+			cfg.ReconcileInterval = d
+		}
+		if fc.StatsInterval != "" {
+			d, err := time.ParseDuration(fc.StatsInterval)
+			if err != nil {
+				return cfg, fmt.Errorf("stats_interval: %w", err)
+			}
+			cfg.StatsInterval = d
+		}
+		if fc.SyncInterval != "" {
+			d, err := time.ParseDuration(fc.SyncInterval)
+			if err != nil {
+				return cfg, fmt.Errorf("sync_interval: %w", err)
+			}
+			cfg.SyncInterval = d
+		}
+		cfg.ManageStatic = fc.ManageStatic
+		if fc.XrayConfigPath != "" {
+			cfg.XrayConfigPath = fc.XrayConfigPath
+		}
+		if fc.HaproxyConfigPath != "" {
+			cfg.HaproxyConfigPath = fc.HaproxyConfigPath
+		}
+		if fc.ShadowTLSArgsPath != "" {
+			cfg.ShadowTLSArgsPath = fc.ShadowTLSArgsPath
+		}
+		if fc.XrayService != "" {
+			cfg.XrayService = fc.XrayService
+		}
+		if fc.HaproxyService != "" {
+			cfg.HaproxyService = fc.HaproxyService
+		}
+		if fc.ShadowTLSService != "" {
+			cfg.ShadowTLSService = fc.ShadowTLSService
+		}
+		cfg.Mock = fc.Mock
+		cfg.MockTraffic = fc.MockTraffic
+	}
+	if cfg.ReconcileInterval < time.Second {
+		cfg.ReconcileInterval = time.Second
+	}
+	if cfg.StatsInterval < time.Second {
+		cfg.StatsInterval = time.Second
+	}
+	if cfg.SyncInterval < time.Second {
+		cfg.SyncInterval = time.Second
+	}
+	return cfg, nil
+}
+
+func (c *Config) Validate() error {
+	if c.NodeID <= 0 {
+		return fmt.Errorf("node_id is required")
+	}
+	if c.APIToken == "" {
+		return fmt.Errorf("api_token is required")
+	}
+	if c.ClusterSecret == "" {
+		return fmt.Errorf("cluster_secret is required")
+	}
+	if c.Listen == "" {
+		return fmt.Errorf("listen is required")
+	}
+	return nil
+}
