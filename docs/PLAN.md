@@ -12,7 +12,7 @@ Xray 通过 HandlerService 热增删用户，通过 StatsService 按 email 采�
 - Leader（Controller）是唯一配置写入者：面板/SQLite → 生成带单调版本号和 HMAC 签名的 `SignedConfig`。
 - Leader 在线时轮询节点 `/v1/health`、推送 `/v1/config` 与 `/v1/static`、拉取 `/v1/usage`。
 - 节点暴露窄 API（health/config/static/usage/sync），本地持久化最后一份配置与账本。
-- 节点之间周期交换签名配置和账本快照，配置可经由同伴扩散。
+- 节点之间周期交换账本快照，仅同步用量账本；配置只从 Controller 通过认证 API 下发并用 Ed25519 验签。
 - Leader 离线时节点仍按最后配置运行、记账、同步、本地执行配额和节点流量保护。
 
 ## 记账

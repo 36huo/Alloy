@@ -254,13 +254,11 @@ type UsageResponse struct {
 type SyncRequest struct {
 	NodeID int64          `json:"node_id"`
 	Ledger []CounterEntry `json:"ledger"`
-	Config *SignedConfig  `json:"config,omitempty"`
 }
 
 type SyncResponse struct {
 	NodeID        int64          `json:"node_id"`
 	Ledger        []CounterEntry `json:"ledger"`
-	Config        *SignedConfig  `json:"config,omitempty"`
 	ConfigVersion int64          `json:"config_version"`
 }
 

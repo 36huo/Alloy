@@ -171,7 +171,7 @@ pre.code{background:#0f1d1a;color:#d7e6e2;padding:12px;font-family:var(--mono);f
   <main class="main">
     <div class="topbar">
       <h1 id="page-title">概览</h1>
-      <div class="who"><span id="who-username"></span><button class="link-btn" id="logout-btn">退出</button></div>
+      <div class="who"><span id="refresh-time" class="muted"></span><button class="btn secondary small" id="refresh-btn">刷新</button><span id="who-username"></span><button class="link-btn" id="logout-btn">退出</button></div>
     </div>
     <div id="view"></div>
   </main>
@@ -198,7 +198,7 @@ const fmtDateOnly = ts => ts ? new Date(ts*1000).toLocaleDateString('zh-CN') : '
 const reasonText = r => ({disabled:'已禁用', expired:'已到期', quota_exceeded:'流量超限'}[r] || r);
 const GB = 1024*1024*1024;
 
-const state = { me:null, view:'overview', data:{} };
+const state = { me:null, view:'overview', data:{}, rendering:false };
 
 function toast(msg, isErr=false){
   const el = document.createElement('div');
@@ -256,18 +256,25 @@ function setView(view){
   render();
 }
 
-async function render(){
+async function render(quiet = false){
+  if (state.rendering) return;
   const v = state.view;
   const root = $('#view');
-  root.innerHTML = `<div class="empty">加载中…</div>`;
+  state.rendering = true;
+  if (!quiet) root.innerHTML = `<div class="empty">加载中…</div>`;
   try {
     if (v === 'overview') await renderOverview(root);
     else if (v === 'nodes') await renderNodes(root);
     else if (v === 'users') await renderUsers(root);
     else if (v === 'templates') await renderTemplates(root);
     else if (v === 'settings') await renderSettings(root);
+    const now = new Date();
+    const t = $('#refresh-time');
+    if (t) t.textContent = '更新于 ' + now.toLocaleTimeString('zh-CN', {hour12:false});
   } catch (e) {
-    root.innerHTML = `<div class="panel empty"><strong>加载失败</strong>${esc(e.message)}</div>`;
+    if (!quiet) root.innerHTML = `<div class="panel empty"><strong>加载失败</strong>${esc(e.message)}</div>`;
+  } finally {
+    state.rendering = false;
   }
 }
 
@@ -390,10 +397,6 @@ function readNodeForm(form, isEdit){
     enabled: form.querySelector('[name=enabled]').checked,
   };
 }
-function showTokenModal(title, token, extra=''){
-  openModal(title, `<p class="small muted" style="margin-top:0">${extra}</p><div class="token-box" id="token-val">${esc(token)}</div>`, `<button class="btn secondary" onclick="closeModal()">关闭</button><button class="btn" id="copy-token">复制</button>`);
-  $('#copy-token').onclick = () => { navigator.clipboard.writeText(token).then(()=>toast('已复制')).catch(()=>toast('复制失败', true)); };
-}
 
 async function renderNodes(root){
   const nodes = await api('/api/nodes');
@@ -420,7 +423,6 @@ async function renderNodes(root){
           <button class="btn secondary small" data-edit="${n.id}">编辑</button>
           <button class="btn secondary small" data-bundle="${n.id}">配置</button>
           <button class="btn secondary small" data-sync="${n.id}">同步状态</button>
-          <button class="btn secondary small" data-rotate="${n.id}">轮换 Token</button>
           <button class="btn danger small" data-del="${n.id}">删除</button>
         </div></td>
       </tr>`).join('') || `<tr><td colspan="6"><div class="empty"><strong>还没有节点</strong>添加第一台 VPS，然后把生成的配置部署上去。</div></td></tr>`}
@@ -433,11 +435,6 @@ async function renderNodes(root){
     const n = nodes.find(x => x.id == b.dataset.del);
     if (!confirm(`删除节点 ${n.name}？其流量记录也会被删除。`)) return;
     try { await api(`/api/nodes/${n.id}`, {method:'DELETE'}); toast('节点已删除'); render(); } catch(e){ toast(e.message, true); }
-  });
-  $$('[data-rotate]', root).forEach(b => b.onclick = async () => {
-    const n = nodes.find(x => x.id == b.dataset.rotate);
-    if (!confirm(`轮换 ${n.name} 的 Agent Token？旧 token 立即失效。`)) return;
-    try { const r = await api(`/api/nodes/${n.id}/rotate-token`, {method:'POST'}); showTokenModal('新的 Agent Token', r.token, '请更新节点上的 /etc/alloy/agent.json 中的 token 并重启 alloy-agent。'); } catch(e){ toast(e.message, true); }
   });
   $$('[data-bundle]', root).forEach(b => b.onclick = async () => {
     try {
@@ -515,8 +512,12 @@ function openNodeForm(node){
       else {
         const r = await api('/api/nodes', {method:'POST', body: readNodeForm(form, false)});
         closeModal();
-        showTokenModal('节点已创建', r.token, `请妥善保存 ${r.node.name} 的 Agent Token，关闭后无法再次查看。`);
+        toast('节点已创建');
         render();
+        // Poller runs asynchronously; refresh node list once status arrives.
+        setTimeout(() => { if (state.view === 'nodes') render(); }, 2500);
+        setTimeout(() => { if (state.view === 'nodes') render(); }, 6500);
+        setTimeout(() => { if (state.view === 'nodes') render(); }, 12000);
       }
     } catch(err){ toast(err.message, true); }
   };
@@ -759,6 +760,14 @@ $('#login-form').onsubmit = async e => {
   } catch(err){ toast(err.message, true); }
 };
 $('#logout-btn').onclick = async () => { try { await api('/api/logout', {method:'POST'}); } catch(e){} showLogin(); };
+$('#refresh-btn').onclick = () => { render(false); };
+// Auto refresh data pages; skip templates/settings to avoid clobbering unsaved edits.
+setInterval(() => {
+  if ($('#app').classList.contains('hidden')) return;
+  if (!['overview','nodes','users'].includes(state.view)) return;
+  if (document.hidden) return;
+  render(true);
+}, 10000);
 $$('#nav button').forEach(b => b.onclick = () => { location.hash = '#/' + b.dataset.view; });
 window.addEventListener('hashchange', () => {
   const v = (location.hash || '#/overview').replace('#/','') || 'overview';

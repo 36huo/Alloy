@@ -550,22 +550,17 @@ func (a *Agent) handleSync(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "bad request"})
 		return
 	}
-	if req.Config != nil {
-		if _, err := a.acceptSignedConfig(*req.Config); err != nil {
-			a.logThrottled("sync-config", 30*time.Second, "agent: reject peer config from node %d: %v", req.NodeID, err)
-		}
-	}
+	// Peer sync only exchanges the distributed usage ledger. Configuration is
+	// accepted exclusively from the Controller API (authenticated with api_token
+	// and verified with the pinned Controller public key).
 	if a.ledger.Merge(req.Ledger) {
-		if cfg, _ := a.configSnapshot(); cfg != nil {
-			a.persist()
-		}
+		a.persist()
 		a.kickReconcile()
 	}
-	sc, version := a.configSnapshot()
+	_, version := a.configSnapshot()
 	writeJSON(w, http.StatusOK, model.SyncResponse{
 		NodeID:        a.nodeID(),
 		Ledger:        a.ledger.Snapshot(),
-		Config:        sc,
 		ConfigVersion: version,
 	})
 }
@@ -990,7 +985,6 @@ func (a *Agent) updateNICGuard(ctx context.Context) {
 // ---- peer sync ----
 
 func (a *Agent) syncPeers(ctx context.Context) {
-	sc, version := a.configSnapshot()
 	a.mu.Lock()
 	var cfg *model.ConfigPayload
 	if a.cfgPayload != nil {
@@ -998,7 +992,7 @@ func (a *Agent) syncPeers(ctx context.Context) {
 		cfg = &cfgCopy
 	}
 	a.mu.Unlock()
-	if cfg == nil || sc == nil {
+	if cfg == nil {
 		return
 	}
 	snap := a.ledger.Snapshot()
@@ -1012,7 +1006,7 @@ func (a *Agent) syncPeers(ctx context.Context) {
 			continue
 		}
 		url := strings.TrimRight(peer.APIURL, "/") + "/v1/sync"
-		body, _ := json.Marshal(model.SyncRequest{NodeID: selfID, Ledger: snap, Config: sc})
+		body, _ := json.Marshal(model.SyncRequest{NodeID: selfID, Ledger: snap})
 		a.updatePeerStatus(peer, func(ps *model.PeerSyncStatus) { ps.LastAttempt = time.Now().Unix() })
 		reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(body))
@@ -1041,11 +1035,6 @@ func (a *Agent) syncPeers(ctx context.Context) {
 			a.updatePeerStatus(peer, func(ps *model.PeerSyncStatus) { ps.OK = false; ps.LastError = errText })
 			continue
 		}
-		if sr.Config != nil {
-			if _, err := a.acceptSignedConfig(*sr.Config); err != nil {
-				a.logThrottled("sync-cfg-"+strconv.FormatInt(peer.ID, 10), 30*time.Second, "agent: sync config peer %d: %v", peer.ID, err)
-			}
-		}
 		if a.ledger.Merge(sr.Ledger) {
 			merged = true
 		}
@@ -1058,7 +1047,6 @@ func (a *Agent) syncPeers(ctx context.Context) {
 			ps.PeerLedgerDigest = ledger.DigestEntries(sr.Ledger)
 		})
 	}
-	_ = version
 	if merged {
 		a.persist()
 		a.kickReconcile()

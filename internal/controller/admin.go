@@ -367,21 +367,6 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) handleRotateNodeToken(w http.ResponseWriter, r *http.Request) {
-	n, err := s.nodeByID(r)
-	if err != nil {
-		writeErr(w, http.StatusNotFound, "node not found")
-		return
-	}
-	token := randToken(32)
-	if err := s.store.UpdateNodeAPIToken(n.ID, token); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	s.store.AddAudit(adminFrom(r).Username, "node.rotate_token", fmt.Sprintf("node %d %s", n.ID, n.Name))
-	writeJSON(w, http.StatusOK, map[string]any{"token": token})
-}
-
 func (s *Server) handleNodeBundle(w http.ResponseWriter, r *http.Request) {
 	node, err := s.nodeByID(r)
 	if err != nil {

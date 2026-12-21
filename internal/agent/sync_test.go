@@ -144,17 +144,32 @@ func TestPeerConfigAndLedgerSync(t *testing.T) {
 		t.Fatalf("bad signature: got status %d", code)
 	}
 
-	// Push the signed config ONLY to node 1; node 1 must propagate it to node 2 via sync.
+	// Config goes only through the authenticated Controller API, not peer sync.
 	var pr model.PutConfigResponse
 	if code := doJSON(t, "PUT", "http://"+addr1+"/v1/config", "tok1", "", sc, &pr); code != 200 || !pr.Updated || pr.AppliedVersion != 1 {
 		t.Fatalf("push config node1: code=%d resp=%+v", code, pr)
 	}
-	waitFor(t, 4*time.Second, "users on both nodes and config propagated", func() bool {
+	waitFor(t, 3*time.Second, "user on node1", func() bool {
+		r1, _ := m1.ListUsers(context.Background(), model.RealityInboundTag)
+		return len(r1) == 1
+	})
+	time.Sleep(500 * time.Millisecond)
+	var h2 model.Health
+	if doJSON(t, "GET", "http://"+addr2+"/v1/health", "tok2", "", nil, &h2) != 200 || h2.ConfigVersion != 0 {
+		t.Fatalf("node2 should not receive config from peer sync, h=%+v", h2)
+	}
+	r2, _ := m2.ListUsers(context.Background(), model.RealityInboundTag)
+	if len(r2) != 0 {
+		t.Fatalf("node2 should not have users before its own config push, got %v", r2)
+	}
+	// Push config to node2 as well.
+	if code := doJSON(t, "PUT", "http://"+addr2+"/v1/config", "tok2", "", sc, &pr); code != 200 || !pr.Updated {
+		t.Fatalf("push config node2: code=%d", code)
+	}
+	waitFor(t, 4*time.Second, "users on both nodes", func() bool {
 		r1, _ := m1.ListUsers(context.Background(), model.RealityInboundTag)
 		r2, _ := m2.ListUsers(context.Background(), model.RealityInboundTag)
-		var h2 model.Health
-		ok := doJSON(t, "GET", "http://"+addr2+"/v1/health", "tok2", "", nil, &h2) == 200
-		return len(r1) == 1 && len(r2) == 1 && ok && h2.ConfigVersion == 1
+		return len(r1) == 1 && len(r2) == 1
 	})
 
 	// Both nodes generate traffic; ledgers should converge across peers.

@@ -83,7 +83,7 @@ code{font-family:var(--mono);font-size:11px;background:#eef3f2;padding:1px 4px;b
 <div id="app" class="shell hidden">
   <div class="topbar">
     <div><h1>Alloy <span class="muted small">用户中心</span></h1></div>
-    <div class="right"><span id="who"></span><button class="link-btn" id="logout-btn">退出</button></div>
+    <div class="right"><span id="who"></span><button class="link-btn" id="refresh-btn">刷新</button><button class="link-btn" id="logout-btn">退出</button></div>
   </div>
   <div id="content"></div>
   <div class="panel">
@@ -363,6 +363,7 @@ $('#login-form').onsubmit = async e => {
   } catch(err){ toast(err.message, true); }
 };
 $('#logout-btn').onclick = async () => { try { await api('/api/user/logout', {method:'POST'}); } catch(e){} showLogin(); };
+$('#refresh-btn').onclick = () => { load().then(loadTemplates); };
 
 bindTemplateButtons();
 
