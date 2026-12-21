@@ -4,7 +4,7 @@
 # 由 Controller 生成该 VPS 独立的 node_id 与 api_token。
 #
 # 示例：
-#   curl -fsSL https://raw.githubusercontent.com/36huo/Alloy/main/deploy.sh | \
+#   curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
 #     sudo ALLOY_CONTROLLER=http://controller:8081 ALLOY_CLUSTER_SECRET=xxxx bash -s -- \
 #     --name node-tokyo-1 --reality-sni www.microsoft.com --shadowtls-sni www.cloudflare.com
 #
@@ -93,7 +93,9 @@ if [[ "$SKIP_BASE" -eq 0 ]]; then
      ! command -v haproxy >/dev/null 2>&1 || [[ ! -f /etc/systemd/system/xray.service ]] || \
      [[ ! -f /etc/systemd/system/shadowtls.service ]]; then
     echo "[deploy] installing base stack (haproxy / xray / shadow-tls)..."
-    curl -fsSL --retry 3 "$REPO_RAW_BASE/deploy/ubuntu-install-base.sh" -o "$TMPDIR/ubuntu-install-base.sh"
+    if ! curl -fsSL --retry 3 "$BASE_SCRIPT_URL" -o "$TMPDIR/ubuntu-install-base.sh" 2>/dev/null; then
+      curl -fsSL --retry 3 "$REPO_RAW_BASE/deploy/ubuntu-install-base.sh" -o "$TMPDIR/ubuntu-install-base.sh"
+    fi
     bash "$TMPDIR/ubuntu-install-base.sh"
   else
     echo "[deploy] base stack already present, skipping"

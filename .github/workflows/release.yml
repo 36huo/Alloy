@@ -30,6 +30,7 @@ jobs:
               -o "dist/alloy-controller-linux-${arch}" ./cmd/controller
           done
           cp deploy.sh dist/deploy.sh
+          cp deploy/ubuntu-install-base.sh dist/ubuntu-install-base.sh
           (cd dist && sha256sum alloy-* deploy.sh > SHA256SUMS)
       - name: Create GitHub release
         env:

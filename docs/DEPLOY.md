@@ -39,7 +39,7 @@ systemctl enable --now alloy-controller
 在 Controller 的数据库/设置中取得 `cluster_secret`（或从节点“配置”弹窗复制），在新 VPS 上以 root 执行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/36huo/Alloy/main/deploy.sh | \
+curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
   sudo ALLOY_CONTROLLER=http://<controller>:8081 ALLOY_CLUSTER_SECRET=<cluster_secret> \
   bash -s -- --name node-tokyo-1 --reality-sni www.microsoft.com --shadowtls-sni www.cloudflare.com
 ```

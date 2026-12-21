@@ -75,7 +75,7 @@ go test ./internal/xrayapi -v -run TestReal
 先在 Controller 面板或数据库拿到 `cluster_secret`，然后在新 VPS（Ubuntu、root）执行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/36huo/Alloy/main/deploy.sh | \
+curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
   sudo ALLOY_CONTROLLER=http://<controller>:8081 ALLOY_CLUSTER_SECRET=<cluster_secret> \
   bash -s -- --name node-tokyo-1 --reality-sni www.microsoft.com --shadowtls-sni www.cloudflare.com
 ```
