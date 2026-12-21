@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -51,7 +52,11 @@ func TestNodeQuotaDrainAndCycleReset(t *testing.T) {
 			},
 		}},
 	}
-	sc, err := model.SignConfig(secret, payload)
+	ctrlPub, ctrlPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, err := model.SignConfig(ctrlPriv, payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,6 +65,7 @@ func TestNodeQuotaDrainAndCycleReset(t *testing.T) {
 	cfg.NodeID = 1
 	cfg.APIToken = "tok"
 	cfg.ClusterSecret = secret
+	cfg.ControllerPublicKey = model.EncodePublicKey(ctrlPub)
 	cfg.Listen = addr
 	cfg.StateDir = t.TempDir()
 	cfg.ReconcileInterval = 50 * time.Millisecond
@@ -127,7 +133,7 @@ func TestNodeQuotaDrainAndCycleReset(t *testing.T) {
 	payload.Version = 2
 	payload.Nodes[0].Policy.ProviderResetDay = now.Day()
 	payload.Nodes[0].Policy.ProviderQuotaBytes = 100000
-	sc2, _ := model.SignConfig(secret, payload)
+	sc2, _ := model.SignConfig(ctrlPriv, payload)
 	body2, _ := json.Marshal(sc2)
 	req2, _ := http.NewRequest("PUT", "http://"+addr+"/v1/config", bytes.NewReader(body2))
 	req2.Header.Set("Authorization", "Bearer tok")

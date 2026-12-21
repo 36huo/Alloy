@@ -8,46 +8,48 @@ import (
 )
 
 type Config struct {
-	NodeID            int64         `json:"node_id"`
-	APIToken          string        `json:"api_token"`
-	ClusterSecret     string        `json:"cluster_secret"`
-	Listen            string        `json:"listen"`
-	StateDir          string        `json:"state_dir"`
-	XrayAPI           string        `json:"xray_api"`
-	ReconcileInterval time.Duration `json:"-"`
-	StatsInterval     time.Duration `json:"-"`
-	SyncInterval      time.Duration `json:"-"`
-	ManageStatic      bool          `json:"manage_static"`
-	XrayConfigPath    string        `json:"xray_config_path"`
-	HaproxyConfigPath string        `json:"haproxy_config_path"`
-	ShadowTLSArgsPath string        `json:"shadowtls_args_path"`
-	XrayService       string        `json:"xray_service"`
-	HaproxyService    string        `json:"haproxy_service"`
-	ShadowTLSService  string        `json:"shadowtls_service"`
-	Mock              bool          `json:"mock"`
-	MockTraffic       bool          `json:"mock_traffic"`
-	Version           string        `json:"-"`
+	NodeID              int64         `json:"node_id"`
+	APIToken            string        `json:"api_token"`
+	ClusterSecret       string        `json:"cluster_secret"`
+	ControllerPublicKey string        `json:"controller_public_key,omitempty"`
+	Listen              string        `json:"listen"`
+	StateDir            string        `json:"state_dir"`
+	XrayAPI             string        `json:"xray_api"`
+	ReconcileInterval   time.Duration `json:"-"`
+	StatsInterval       time.Duration `json:"-"`
+	SyncInterval        time.Duration `json:"-"`
+	ManageStatic        bool          `json:"manage_static"`
+	XrayConfigPath      string        `json:"xray_config_path"`
+	HaproxyConfigPath   string        `json:"haproxy_config_path"`
+	ShadowTLSArgsPath   string        `json:"shadowtls_args_path"`
+	XrayService         string        `json:"xray_service"`
+	HaproxyService      string        `json:"haproxy_service"`
+	ShadowTLSService    string        `json:"shadowtls_service"`
+	Mock                bool          `json:"mock"`
+	MockTraffic         bool          `json:"mock_traffic"`
+	Version             string        `json:"-"`
 }
 
 type fileConfig struct {
-	NodeID            int64  `json:"node_id"`
-	APIToken          string `json:"api_token"`
-	ClusterSecret     string `json:"cluster_secret"`
-	Listen            string `json:"listen"`
-	StateDir          string `json:"state_dir"`
-	XrayAPI           string `json:"xray_api"`
-	ReconcileInterval string `json:"reconcile_interval"`
-	StatsInterval     string `json:"stats_interval"`
-	SyncInterval      string `json:"sync_interval"`
-	ManageStatic      bool   `json:"manage_static"`
-	XrayConfigPath    string `json:"xray_config_path"`
-	HaproxyConfigPath string `json:"haproxy_config_path"`
-	ShadowTLSArgsPath string `json:"shadowtls_args_path"`
-	XrayService       string `json:"xray_service"`
-	HaproxyService    string `json:"haproxy_service"`
-	ShadowTLSService  string `json:"shadowtls_service"`
-	Mock              bool   `json:"mock"`
-	MockTraffic       bool   `json:"mock_traffic"`
+	NodeID              int64  `json:"node_id"`
+	APIToken            string `json:"api_token"`
+	ClusterSecret       string `json:"cluster_secret"`
+	ControllerPublicKey string `json:"controller_public_key"`
+	Listen              string `json:"listen"`
+	StateDir            string `json:"state_dir"`
+	XrayAPI             string `json:"xray_api"`
+	ReconcileInterval   string `json:"reconcile_interval"`
+	StatsInterval       string `json:"stats_interval"`
+	SyncInterval        string `json:"sync_interval"`
+	ManageStatic        bool   `json:"manage_static"`
+	XrayConfigPath      string `json:"xray_config_path"`
+	HaproxyConfigPath   string `json:"haproxy_config_path"`
+	ShadowTLSArgsPath   string `json:"shadowtls_args_path"`
+	XrayService         string `json:"xray_service"`
+	HaproxyService      string `json:"haproxy_service"`
+	ShadowTLSService    string `json:"shadowtls_service"`
+	Mock                bool   `json:"mock"`
+	MockTraffic         bool   `json:"mock_traffic"`
 }
 
 func DefaultConfig() Config {
@@ -84,6 +86,9 @@ func LoadConfig(path string) (Config, error) {
 		}
 		if fc.ClusterSecret != "" {
 			cfg.ClusterSecret = fc.ClusterSecret
+		}
+		if fc.ControllerPublicKey != "" {
+			cfg.ControllerPublicKey = fc.ControllerPublicKey
 		}
 		if fc.Listen != "" {
 			cfg.Listen = fc.Listen
@@ -152,6 +157,9 @@ func LoadConfig(path string) (Config, error) {
 func (c *Config) Validate() error {
 	if c.ClusterSecret == "" {
 		return fmt.Errorf("cluster_secret is required")
+	}
+	if c.APIToken == "" {
+		return fmt.Errorf("api_token is required")
 	}
 	if c.Listen == "" {
 		return fmt.Errorf("listen is required")

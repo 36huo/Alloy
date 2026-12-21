@@ -159,5 +159,5 @@ systemctl --no-pager --lines=0 status alloy-agent || true
 echo
 echo "[deploy] done. alloy-agent: $(systemctl is-active alloy-agent || true)"
 echo "[deploy] waiting for Controller: add this VPS in the Controller panel"
-echo "         (API URL defaults to http://<public-ip>:8848; Controller connects using cluster_secret)."
+echo "         (API URL defaults to http://<public-ip>:8848; copy the api_token printed above into the node form)."
 echo "[deploy] watch logs: journalctl -u alloy-agent -f"

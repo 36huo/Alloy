@@ -38,7 +38,7 @@ func TestWaitModeControllerAssignsNodeIDAndToken(t *testing.T) {
 	if code := api.do("POST", "/api/nodes", map[string]any{
 		"name": "wait-node", "public_host": "203.0.113.60",
 		"reality_sni": "www.microsoft.com", "shadowtls_sni": "www.cloudflare.com",
-		"api_url": agentURL,
+		"api_url": agentURL, "api_token": "node-local-generated-token",
 	}, &nodeResp); code != 200 {
 		t.Fatalf("create node: %d", code)
 	}
@@ -76,10 +76,6 @@ func TestWaitModeControllerAssignsNodeIDAndToken(t *testing.T) {
 	waitFor(t, 5*time.Second, "controller connects to wait-mode node and pushes config", func() bool {
 		u, _ := mock.ListUsers(context.Background(), model.RealityInboundTag)
 		return len(u) == 1
-	})
-	waitFor(t, 4*time.Second, "controller learns locally generated api_token", func() bool {
-		n, _ := st.GetNode(nodeResp.Node.ID)
-		return n != nil && n.APIToken == "node-local-generated-token"
 	})
 	waitFor(t, 4*time.Second, "node online", func() bool {
 		var nodes []controller.NodeView

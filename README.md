@@ -79,6 +79,6 @@ curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
   sudo ALLOY_CLUSTER_SECRET=<cluster_secret> bash -s --
 ```
 
-脚本会安装 haproxy / Xray / shadow-tls / alloy-agent，在节点本地生成该 VPS 专属的 `api_token`，写入 `/etc/alloy/agent.json` 并启动 Agent 等待 Controller 连接。之后在 Controller 面板“节点”中添加这台 VPS（填公网地址、Reality/ShadowTLS SNI，API 地址默认 `http://<公网地址>:8848`），Controller 会主动连接节点，分配 `node_id`，自动获取节点生成的 `api_token`，并下发用户配置和静态配置。
+脚本会安装 haproxy / Xray / shadow-tls / alloy-agent，在节点本地生成该 VPS 专属的 `api_token` 并打印，写入 `/etc/alloy/agent.json` 后启动 Agent 等待 Controller 连接。之后在 Controller 面板“节点”中添加这台 VPS：填公网地址、Reality/ShadowTLS SNI、API 地址（默认 `http://<公网地址>:8848`）以及脚本打印的 `api_token`。Controller 用该 token 连接节点、分配 `node_id`、下发 Controller 公钥（Ed25519），后续配置全部由私钥签名、节点公钥验签；`cluster_secret` 仅用于节点间账本同步。
 
 部署说明见 [docs/DEPLOY.md](docs/DEPLOY.md)。

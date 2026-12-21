@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -13,7 +14,7 @@ import (
 	"alloy/internal/xrayapi"
 )
 
-func TestWaitModeAuthAndNodeIDAssignment(t *testing.T) {
+func TestWaitModeAuthAndBootstrapPinning(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +49,8 @@ func TestWaitModeAuthAndNodeIDAssignment(t *testing.T) {
 		}
 		return false
 	})
+	pub, _, _ := ed25519.GenerateKey(nil)
+	otherPub, _, _ := ed25519.GenerateKey(nil)
 	doReq := func(headers map[string]string) (int, model.Health) {
 		req, _ := http.NewRequest("GET", "http://"+addr+"/v1/health", nil)
 		for k, v := range headers {
@@ -64,20 +67,42 @@ func TestWaitModeAuthAndNodeIDAssignment(t *testing.T) {
 		}
 		return resp.StatusCode, h
 	}
-	if code, _ := doReq(nil); code != 401 {
-		t.Fatalf("no auth should be 401, got %d", code)
+	base := map[string]string{"Authorization": "Bearer local-generated-token"}
+	// Cluster secret must no longer authenticate node API.
+	if code, _ := doReq(map[string]string{"X-Alloy-Cluster-Secret": "wait-secret", "X-Alloy-Node-ID": "7"}); code != 401 {
+		t.Fatalf("cluster secret should not auth node API, got %d", code)
 	}
-	if code, _ := doReq(map[string]string{"X-Alloy-Cluster-Secret": "wrong", "X-Alloy-Node-ID": "7"}); code != 401 {
-		t.Fatalf("wrong secret should be 401, got %d", code)
+	if code, _ := doReq(map[string]string{"Authorization": "Bearer wrong", "X-Alloy-Node-ID": "7"}); code != 401 {
+		t.Fatalf("wrong token should be 401, got %d", code)
 	}
-	if code, _ := doReq(map[string]string{"X-Alloy-Cluster-Secret": "wait-secret"}); code != 401 {
-		t.Fatalf("missing node id should be 401, got %d", code)
+	if code, _ := doReq(base); code != 401 {
+		t.Fatalf("missing controller public key should be 401, got %d", code)
 	}
-	code, h := doReq(map[string]string{"X-Alloy-Cluster-Secret": "wait-secret", "X-Alloy-Node-ID": "7"})
-	if code != 200 || h.NodeID != 7 || h.APIToken != "local-generated-token" {
-		t.Fatalf("wait mode auth failed: code=%d node_id=%d token=%q", code, h.NodeID, h.APIToken)
+	withKey := map[string]string{
+		"Authorization":                 "Bearer local-generated-token",
+		"X-Alloy-Node-ID":               "7",
+		"X-Alloy-Controller-Public-Key": model.EncodePublicKey(pub),
 	}
-	if code, _ := doReq(map[string]string{"X-Alloy-Cluster-Secret": "wait-secret", "X-Alloy-Node-ID": "8"}); code != 401 {
+	code, h := doReq(withKey)
+	if code != 200 || h.NodeID != 7 {
+		t.Fatalf("wait mode bootstrap failed: code=%d node_id=%d", code, h.NodeID)
+	}
+	// Pinned key mismatch must be rejected.
+	badKey := map[string]string{
+		"Authorization":                 "Bearer local-generated-token",
+		"X-Alloy-Node-ID":               "7",
+		"X-Alloy-Controller-Public-Key": model.EncodePublicKey(otherPub),
+	}
+	if code, _ := doReq(badKey); code != 401 {
+		t.Fatalf("controller public key mismatch should be 401, got %d", code)
+	}
+	// Node ID is immutable after binding.
+	otherID := map[string]string{
+		"Authorization":                 "Bearer local-generated-token",
+		"X-Alloy-Node-ID":               "8",
+		"X-Alloy-Controller-Public-Key": model.EncodePublicKey(pub),
+	}
+	if code, _ := doReq(otherID); code != 401 {
 		t.Fatalf("mismatched node id should be 401, got %d", code)
 	}
 }

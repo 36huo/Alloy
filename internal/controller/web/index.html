@@ -326,7 +326,11 @@ function nodeFormHTML(n={}){
   </div>
   <div class="grid2">
     <div class="field"><label>节点管理 API 地址</label><input name="api_url" value="${esc(n.api_url||'')}" placeholder="http://IP:8848（留空默认 http://公网地址:8848）"></div>
+    <div class="field"><label>节点 API Token</label><input name="api_token" value="" placeholder="${n.id?'留空保持不变':'留空自动生成；等待模式请填节点安装时打印的 api_token'}"><span class="hint">Controller 调用节点 Agent API 的 Bearer 凭据，每节点独立</span></div>
+  </div>
+  <div class="grid2">
     <div class="field"><label>供应商流量配额 (GB)</label><input name="provider_quota_gb" type="number" step="0.01" min="0" value="${n.provider_quota_bytes ? +(n.provider_quota_bytes / GB).toFixed(2) : ''}" placeholder="0 = 不限制"></div>
+    <div class="field"></div>
   </div>
   <div class="grid2">
     <div class="field"><label>供应商流量重置日 (0=全局)</label><input name="provider_reset_day" type="number" min="0" max="31" value="${n.provider_reset_day||0}"></div>
@@ -376,6 +380,7 @@ function readNodeForm(form, isEdit){
     shadowtls_port: num('shadowtls_port'), xray_reality_port: num('xray_reality_port'),
     xray_ss_port: num('xray_ss_port'), xray_api_port: num('xray_api_port'),
     api_url: fd.get('api_url') || '',
+    api_token: fd.get('api_token') || '',
     provider_quota_bytes: fd.get('provider_quota_gb') ? Math.round(Number(fd.get('provider_quota_gb')) * GB) : 0,
     provider_reset_day: num('provider_reset_day'),
     provider_reset_time: fd.get('provider_reset_time') || '00:00',

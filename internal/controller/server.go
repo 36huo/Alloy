@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -34,6 +35,9 @@ type Server struct {
 
 	logMu    sync.Mutex
 	lastLogs map[string]time.Time
+
+	signingPriv ed25519.PrivateKey
+	signingPub  ed25519.PublicKey
 }
 
 type ctxKey string
@@ -59,8 +63,42 @@ func NewServer(st *store.Store, version string) *Server {
 	if st.ConfigVersion() == 0 {
 		_ = st.SetConfigVersion(1)
 	}
+	if err := s.initSigningKey(); err != nil {
+		log.Fatalf("controller: init signing key: %v", err)
+	}
 	s.routes()
 	return s
+}
+
+func (s *Server) initSigningKey() error {
+	stored, err := s.store.GetSetting("controller_signing_key")
+	if err != nil {
+		return err
+	}
+	if stored == "" {
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return err
+		}
+		seed := base64.StdEncoding.EncodeToString(priv.Seed())
+		if err := s.store.SetSetting("controller_signing_key", seed); err != nil {
+			return err
+		}
+		s.signingPriv = priv
+		s.signingPub = pub
+		return nil
+	}
+	seed, err := base64.StdEncoding.DecodeString(stored)
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return fmt.Errorf("invalid controller_signing_key")
+	}
+	s.signingPriv = ed25519.NewKeyFromSeed(seed)
+	s.signingPub = s.signingPriv.Public().(ed25519.PublicKey)
+	return nil
+}
+
+func (s *Server) signingPublicKeyB64() string {
+	return model.EncodePublicKey(s.signingPub)
 }
 
 func (s *Server) Handler() http.Handler { return s.mux }
@@ -89,7 +127,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/overview", s.requireAdmin(s.handleOverview))
 	s.mux.HandleFunc("GET /api/nodes", s.requireAdmin(s.handleListNodes))
 	s.mux.HandleFunc("POST /api/nodes", s.requireAdmin(s.handleCreateNode))
-	s.mux.HandleFunc("POST /api/node/enroll", s.handleNodeEnroll)
 	s.mux.HandleFunc("GET /api/nodes/{id}", s.requireAdmin(s.handleGetNode))
 	s.mux.HandleFunc("PUT /api/nodes/{id}", s.requireAdmin(s.handleUpdateNode))
 	s.mux.HandleFunc("DELETE /api/nodes/{id}", s.requireAdmin(s.handleDeleteNode))
@@ -223,13 +260,6 @@ func (s *Server) buildSignedConfig() (model.SignedConfig, *model.ConfigPayload, 
 		version = 1
 		_ = s.store.SetConfigVersion(version)
 	}
-	secret, err := s.store.ClusterSecret()
-	if err != nil {
-		return model.SignedConfig{}, nil, err
-	}
-	if secret == "" {
-		return model.SignedConfig{}, nil, fmt.Errorf("cluster secret missing")
-	}
 	users, err := s.store.ListUsers()
 	if err != nil {
 		return model.SignedConfig{}, nil, err
@@ -260,7 +290,7 @@ func (s *Server) buildSignedConfig() (model.SignedConfig, *model.ConfigPayload, 
 			ID: n.ID, Name: n.Name, APIURL: n.APIURL, Policy: n.Policy(),
 		})
 	}
-	sc, err := model.SignConfig(secret, payload)
+	sc, err := model.SignConfig(s.signingPriv, payload)
 	if err != nil {
 		return model.SignedConfig{}, nil, err
 	}

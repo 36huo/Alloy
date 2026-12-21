@@ -18,7 +18,7 @@
 
 Agent API 端口包含管理能力和节点间同步，生产环境建议：
 - 放到 WireGuard/Tailscale 内网，仅监听内网地址；或
-- 公网监听时用防火墙限制来源为 Leader 和其他节点 IP，并依赖每节点 `api_token` 与共享 `cluster_secret` 认证。
+- 公网监听时用防火墙限制来源为 Leader 和其他节点 IP；节点管理 API 使用每节点单独的 `api_token`（Bearer），节点间同步使用 `cluster_secret`。
 
 ## 2. 安装 Controller（Leader）
 
@@ -46,10 +46,10 @@ curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
 脚本会：
 
 - 安装 haproxy / Xray / shadow-tls 基础组件和 `alloy-agent`；
-- 在节点本地生成该 VPS 独立的 `api_token`；
+- 在节点本地生成该 VPS 独立的 `api_token` 并打印；
 - 写入 `/etc/alloy/agent.json` 并启动 Agent 等待 Controller 连接。
 
-之后在 Controller 面板“节点”里添加这台 VPS（公网地址、端口、Reality/ShadowTLS SNI；API 地址默认 `http://<公网地址>:8848`）。Controller 轮询时会使用 `cluster_secret` 认证并带上分配的 `node_id`，节点首次接受后持久化 `node_id`，同时在健康响应中返回本地生成的 `api_token` 供 Controller 保存；随后 Controller 自动下发签名配置和静态文件，无需再手工复制任何 token。
+之后在 Controller 面板“节点”里添加这台 VPS：填公网地址、端口、Reality/ShadowTLS SNI、API 地址（默认 `http://<公网地址>:8848`）以及脚本打印的 `api_token`。Controller 用 `Authorization: Bearer <api_token>` 连接节点，首次连接时带上分配的 `node_id` 和 Controller Ed25519 公钥；节点验证 token 后绑定 `node_id`、固定 Controller 公钥，后续配置由 Controller 私钥签名、节点公钥验签。`cluster_secret` 不再用于节点管理 API，仅用于节点间账本同步。
 
 可选参数：`--listen 0.0.0.0:8848`、`--skip-base`、`--force`（重新生成 agent.json 与 api_token，重装时使用新的 `cluster_secret`）。
 
@@ -116,7 +116,7 @@ systemctl enable --now xray shadowtls haproxy alloy-agent
 
 - Leader 离线：节点继续按最后一份签名配置服务、记账、同伴同步和本地配额/流量保护。
 - Leader 恢复：轮询节点健康，按版本号推送更新的配置；节点通过版本号只接受更高版本的签名配置。
-- Leader 配置版本在用户/节点/设置变更时单调递增，并用 `cluster_secret` 做 HMAC 签名。
+- Leader 配置版本在用户/节点/设置变更时单调递增，并用 Controller 的 Ed25519 私钥签名，节点保存 Controller 公钥验签。
 
 ## 5. 订阅、用户自助与面板
 
@@ -137,7 +137,7 @@ systemctl enable --now xray shadowtls haproxy alloy-agent
 
 - 配额为最终一致近似值，网络分区期间不同节点可能各自放行导致短暂花超。
 - 同步依赖节点之间网络可达；节点可在 `/v1/sync` 列表中通过配置自动获知同伴。
-- `cluster_secret` 在节点间共享，用于签名校验与同步认证，请妥善保护节点配置权限（0600）。
+- `cluster_secret` 在节点间共享，仅用于节点间 `/v1/sync` 同步认证（不参与配置签名，也不能用于 Controller→节点管理 API）；Controller 的 Ed25519 私钥只保存在 Controller 本地，需要做好备份。
 - 运行时移除 Xray 用户时，已建立连接是否立即断开取决于 Xray 版本；节点 drain 同样不会强制切断已有连接。
 - ShadowTLS 仅承载 TCP，UDP 走内层 SS 的 UDP-over-TCP。
 - 实测 Xray 26.11.9 会对 Shadowsocks 输出 deprecated 警告（SS2022 + ShadowTLS 功能正常），升级时需关注。

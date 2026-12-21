@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -40,6 +41,7 @@ type Agent struct {
 	st            *persistedState
 	cfgPayload    *model.ConfigPayload
 	ownedConfig   *model.SignedConfig
+	controllerPub ed25519.PublicKey
 	lastUserCount int
 	lastXrayOK    bool
 	lastMessage   string
@@ -100,8 +102,21 @@ func NewWithBackend(cfg Config, backend xrayapi.Backend) (*Agent, error) {
 		lastLogs:    map[string]time.Time{},
 		syncStatus:  map[int64]model.PeerSyncStatus{},
 	}
+	pubB64 := cfg.ControllerPublicKey
+	if pubB64 == "" {
+		pubB64 = st.ControllerPublicKey
+	}
+	if pubB64 != "" {
+		if pub, err := model.DecodePublicKey(pubB64); err == nil {
+			a.controllerPub = pub
+		} else {
+			log.Printf("agent: invalid controller public key: %v", err)
+		}
+	}
 	if st.Config != nil {
-		if p, err := model.VerifyConfig(cfg.ClusterSecret, *st.Config); err == nil {
+		if len(a.controllerPub) == 0 {
+			log.Printf("agent: cached config ignored: controller public key not pinned")
+		} else if p, err := model.VerifyConfig(a.controllerPub, *st.Config); err == nil {
 			a.ownedConfig = st.Config
 			a.cfgPayload = p
 		} else {
@@ -240,22 +255,20 @@ func (a *Agent) routes() http.Handler {
 
 func (a *Agent) authNode(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ok := false
-		if a.cfg.APIToken != "" {
-			auth := r.Header.Get("Authorization")
-			token := strings.TrimPrefix(auth, "Bearer ")
-			if strings.HasPrefix(auth, "Bearer ") && subtle.ConstantTimeCompare([]byte(token), []byte(a.cfg.APIToken)) == 1 {
-				ok = true
-			}
-		}
-		if !ok {
-			sec := r.Header.Get("X-Alloy-Cluster-Secret")
-			if sec != "" && subtle.ConstantTimeCompare([]byte(sec), []byte(a.cfg.ClusterSecret)) == 1 {
-				ok = true
-			}
-		}
-		if !ok {
+		auth := r.Header.Get("Authorization")
+		token := strings.TrimPrefix(auth, "Bearer ")
+		if !strings.HasPrefix(auth, "Bearer ") || a.cfg.APIToken == "" || subtle.ConstantTimeCompare([]byte(token), []byte(a.cfg.APIToken)) != 1 {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+			return
+		}
+		if pubHeader := strings.TrimSpace(r.Header.Get("X-Alloy-Controller-Public-Key")); pubHeader != "" {
+			if err := a.pinControllerPublicKey(pubHeader); err != nil {
+				writeJSON(w, http.StatusUnauthorized, map[string]any{"error": err.Error()})
+				return
+			}
+		}
+		if len(a.getControllerPublicKey()) == 0 {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "controller public key not pinned"})
 			return
 		}
 		var headerID int64
@@ -289,6 +302,34 @@ func (a *Agent) authNode(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+func (a *Agent) pinControllerPublicKey(b64 string) error {
+	pub, err := model.DecodePublicKey(b64)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	if len(a.controllerPub) > 0 {
+		if !bytes.Equal(a.controllerPub, pub) {
+			a.mu.Unlock()
+			return fmt.Errorf("controller public key mismatch")
+		}
+		a.mu.Unlock()
+		return nil
+	}
+	a.controllerPub = pub
+	a.st.ControllerPublicKey = model.EncodePublicKey(pub)
+	a.mu.Unlock()
+	a.persist()
+	log.Printf("agent: pinned controller public key")
+	return nil
+}
+
+func (a *Agent) getControllerPublicKey() ed25519.PublicKey {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.controllerPub
 }
 
 func (a *Agent) authCluster(next http.HandlerFunc) http.HandlerFunc {
@@ -407,7 +448,6 @@ func (a *Agent) handleHealth(w http.ResponseWriter, r *http.Request) {
 		ProviderCounted:      countedBytes(policy.ProviderCountMode, a.st.NodeQuotaRx, a.st.NodeQuotaTx),
 		ProviderQuotaBytes:   policy.ProviderQuotaBytes,
 		ProviderDrainPercent: policy.ProviderDrainPercent,
-		APIToken:             a.cfg.APIToken,
 		LedgerEntries:        ledgerEntries,
 		LedgerDigest:         ledgerDigest,
 		SyncPeers:            peers,
@@ -443,7 +483,11 @@ func (a *Agent) handleUsage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Agent) acceptSignedConfig(sc model.SignedConfig) (bool, error) {
-	payload, err := model.VerifyConfig(a.cfg.ClusterSecret, sc)
+	pub := a.getControllerPublicKey()
+	if len(pub) == 0 {
+		return false, fmt.Errorf("controller public key not pinned")
+	}
+	payload, err := model.VerifyConfig(pub, sc)
 	if err != nil {
 		return false, err
 	}

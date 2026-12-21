@@ -116,7 +116,6 @@ type NodeStatus struct {
 	ProviderQuotaBytes   int64            `json:"provider_quota_bytes"`
 	ProviderDrainPercent int              `json:"provider_drain_percent"`
 	Message              string           `json:"message"`
-	APIToken             string           `json:"api_token,omitempty"`
 	LedgerEntries        int              `json:"ledger_entries"`
 	LedgerDigest         string           `json:"ledger_digest,omitempty"`
 	SyncPeers            []PeerSyncStatus `json:"sync_peers,omitempty"`
@@ -228,9 +227,10 @@ type ConfigPayload struct {
 }
 
 type SignedConfig struct {
-	Version int64           `json:"version"`
-	Payload json.RawMessage `json:"payload"`
-	MAC     string          `json:"mac"`
+	Version   int64           `json:"version"`
+	Algorithm string          `json:"algorithm,omitempty"`
+	Payload   json.RawMessage `json:"payload"`
+	Signature string          `json:"signature,omitempty"`
 }
 
 // ---- distributed usage ledger (G-Counter CRDT) ----
@@ -302,7 +302,6 @@ type Health struct {
 	ProviderCounted      uint64           `json:"provider_counted"`
 	ProviderQuotaBytes   int64            `json:"provider_quota_bytes"`
 	ProviderDrainPercent int              `json:"provider_drain_percent"`
-	APIToken             string           `json:"api_token,omitempty"`
 	LedgerEntries        int              `json:"ledger_entries"`
 	LedgerDigest         string           `json:"ledger_digest,omitempty"`
 	SyncPeers            []PeerSyncStatus `json:"sync_peers,omitempty"`

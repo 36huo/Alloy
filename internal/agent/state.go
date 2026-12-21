@@ -15,19 +15,20 @@ type NICCounter struct {
 }
 
 type persistedState struct {
-	NodeID         int64                      `json:"node_id,omitempty"`
-	Epoch          string                     `json:"epoch"`
-	Config         *model.SignedConfig        `json:"config,omitempty"`
-	Ledger         []model.CounterEntry       `json:"ledger,omitempty"`
-	LastStats      map[string]model.UserUsage `json:"last_stats,omitempty"`
-	StatsInit      bool                       `json:"stats_init"`
-	LastUptime     uint32                     `json:"last_uptime"`
-	LastNIC        *NICCounter                `json:"last_nic,omitempty"`
-	NodeQuotaCycle string                     `json:"node_quota_cycle,omitempty"`
-	NodeQuotaRx    uint64                     `json:"node_quota_rx,omitempty"`
-	NodeQuotaTx    uint64                     `json:"node_quota_tx,omitempty"`
-	Draining       bool                       `json:"draining,omitempty"`
-	StaticHash     string                     `json:"static_hash,omitempty"`
+	NodeID              int64                      `json:"node_id,omitempty"`
+	ControllerPublicKey string                     `json:"controller_public_key,omitempty"`
+	Epoch               string                     `json:"epoch"`
+	Config              *model.SignedConfig        `json:"config,omitempty"`
+	Ledger              []model.CounterEntry       `json:"ledger,omitempty"`
+	LastStats           map[string]model.UserUsage `json:"last_stats,omitempty"`
+	StatsInit           bool                       `json:"stats_init"`
+	LastUptime          uint32                     `json:"last_uptime"`
+	LastNIC             *NICCounter                `json:"last_nic,omitempty"`
+	NodeQuotaCycle      string                     `json:"node_quota_cycle,omitempty"`
+	NodeQuotaRx         uint64                     `json:"node_quota_rx,omitempty"`
+	NodeQuotaTx         uint64                     `json:"node_quota_tx,omitempty"`
+	Draining            bool                       `json:"draining,omitempty"`
+	StaticHash          string                     `json:"static_hash,omitempty"`
 }
 
 func (p *persistedState) normalize() {

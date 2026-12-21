@@ -3,6 +3,7 @@ package agent_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -94,7 +95,11 @@ func TestPeerConfigAndLedgerSync(t *testing.T) {
 			{ID: 2, Name: "n2", APIURL: "http://" + addr2},
 		},
 	}
-	sc, err := model.SignConfig(secret, payload)
+	ctrlPub, ctrlPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, err := model.SignConfig(ctrlPriv, payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +110,7 @@ func TestPeerConfigAndLedgerSync(t *testing.T) {
 		cfg.NodeID = id
 		cfg.APIToken = token
 		cfg.ClusterSecret = secret
+		cfg.ControllerPublicKey = model.EncodePublicKey(ctrlPub)
 		cfg.Listen = listen
 		cfg.StateDir = t.TempDir()
 		cfg.StatsInterval = 80 * time.Millisecond
@@ -133,7 +139,7 @@ func TestPeerConfigAndLedgerSync(t *testing.T) {
 
 	// Reject a config with a bad signature.
 	bad := sc
-	bad.MAC = "deadbeef"
+	bad.Signature = "deadbeef"
 	if code := doJSON(t, "PUT", "http://"+addr1+"/v1/config", "tok1", "", bad, nil); code != 400 {
 		t.Fatalf("bad signature: got status %d", code)
 	}

@@ -43,6 +43,7 @@ type nodeRequest struct {
 	ProviderCountMode    string           `json:"provider_count_mode"`
 	ProviderDrainPercent int              `json:"provider_drain_percent"`
 	UserBillingFactor    int              `json:"user_billing_factor"`
+	APIToken             string           `json:"api_token"`
 }
 
 var resetTimeRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
@@ -81,8 +82,14 @@ func normalizeNodePolicy(req *nodeRequest) error {
 	if req.UserBillingFactor < 0 || req.UserBillingFactor > 1000 {
 		return fmt.Errorf("user_billing_factor must be 0..1000 (percent, 0 = auto)")
 	}
+	req.APIToken = strings.TrimSpace(req.APIToken)
+	if req.APIToken != "" && !nodeTokenRe.MatchString(req.APIToken) {
+		return fmt.Errorf("invalid api_token (use 8..128 url-safe characters)")
+	}
 	return nil
 }
+
+var nodeTokenRe = regexp.MustCompile(`^[A-Za-z0-9._~-]{8,128}$`)
 
 func genRealityKeypair() (priv, pub string, err error) {
 	p := make([]byte, 32)
@@ -189,30 +196,35 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		enabled = *req.Enabled
 	}
 	n := &model.Node{
-		Name:                 req.Name,
-		PublicHost:           req.PublicHost,
-		PublicPort:           req.PublicPort,
-		RealitySNI:           req.RealitySNI,
-		RealityTarget:        req.RealityTarget,
-		RealityPrivateKey:    priv,
-		RealityPublicKey:     pub,
-		RealityShortID:       hex.EncodeToString(randBytes(8)),
-		ShadowTLSSNI:         req.ShadowTLSSNI,
-		ShadowTLSTarget:      req.ShadowTLSTarget,
-		ShadowTLSPassword:    req.ShadowTLSPassword,
-		ShadowTLSPort:        req.ShadowTLSPort,
-		XrayRealityPort:      req.XrayRealityPort,
-		XraySSPort:           req.XraySSPort,
-		XrayAPIPort:          req.XrayAPIPort,
-		SSMethod:             model.SSMethod,
-		SSServerPSK:          base64.StdEncoding.EncodeToString(randBytes(model.SSKeyBytes)),
-		FallbackTarget:       strings.TrimSpace(req.FallbackTarget),
-		ExtraSNIRoutes:       normalizeSNIRoutes(req.ExtraSNIRoutes),
-		XrayCustomRules:      normalizeXrayRules(req.XrayCustomRules),
-		ResetDay:             req.ResetDay,
-		Enabled:              enabled,
-		APIURL:               req.APIURL,
-		APIToken:             randToken(32),
+		Name:              req.Name,
+		PublicHost:        req.PublicHost,
+		PublicPort:        req.PublicPort,
+		RealitySNI:        req.RealitySNI,
+		RealityTarget:     req.RealityTarget,
+		RealityPrivateKey: priv,
+		RealityPublicKey:  pub,
+		RealityShortID:    hex.EncodeToString(randBytes(8)),
+		ShadowTLSSNI:      req.ShadowTLSSNI,
+		ShadowTLSTarget:   req.ShadowTLSTarget,
+		ShadowTLSPassword: req.ShadowTLSPassword,
+		ShadowTLSPort:     req.ShadowTLSPort,
+		XrayRealityPort:   req.XrayRealityPort,
+		XraySSPort:        req.XraySSPort,
+		XrayAPIPort:       req.XrayAPIPort,
+		SSMethod:          model.SSMethod,
+		SSServerPSK:       base64.StdEncoding.EncodeToString(randBytes(model.SSKeyBytes)),
+		FallbackTarget:    strings.TrimSpace(req.FallbackTarget),
+		ExtraSNIRoutes:    normalizeSNIRoutes(req.ExtraSNIRoutes),
+		XrayCustomRules:   normalizeXrayRules(req.XrayCustomRules),
+		ResetDay:          req.ResetDay,
+		Enabled:           enabled,
+		APIURL:            req.APIURL,
+		APIToken: func() string {
+			if req.APIToken != "" {
+				return req.APIToken
+			}
+			return randToken(32)
+		}(),
 		ProviderQuotaBytes:   req.ProviderQuotaBytes,
 		ProviderResetDay:     req.ProviderResetDay,
 		ProviderResetTime:    req.ProviderResetTime,
@@ -304,6 +316,11 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 		n.Enabled = *req.Enabled
 	}
 	n.APIURL = req.APIURL
+	apiTokenChanged := false
+	if req.APIToken != "" && req.APIToken != n.APIToken {
+		n.APIToken = req.APIToken
+		apiTokenChanged = true
+	}
 	n.ProviderQuotaBytes = req.ProviderQuotaBytes
 	n.ProviderResetDay = req.ProviderResetDay
 	n.ProviderResetTime = req.ProviderResetTime
@@ -323,6 +340,12 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.UpdateNode(n); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if apiTokenChanged {
+		if err := s.store.UpdateNodeAPIToken(n.ID, n.APIToken); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	s.bumpConfigVersion()
 	s.store.AddAudit(adminFrom(r).Username, "node.update", fmt.Sprintf("node %d %s", n.ID, n.Name))
@@ -646,9 +669,10 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		tz = "Asia/Shanghai"
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"default_reset_day": def,
-		"timezone":          tz,
-		"version":           s.version,
+		"default_reset_day":     def,
+		"timezone":              tz,
+		"version":               s.version,
+		"controller_public_key": s.signingPublicKeyB64(),
 	})
 }
 

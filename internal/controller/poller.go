@@ -78,10 +78,8 @@ func (s *Server) nodeRequest(ctx context.Context, node *model.Node, method, path
 	if node.APIToken != "" {
 		req.Header.Set("Authorization", "Bearer "+node.APIToken)
 	}
-	if secret, err := s.store.ClusterSecret(); err == nil && secret != "" {
-		req.Header.Set("X-Alloy-Cluster-Secret", secret)
-	}
 	req.Header.Set("X-Alloy-Node-ID", itoa(node.ID))
+	req.Header.Set("X-Alloy-Controller-Public-Key", s.signingPublicKeyB64())
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -138,13 +136,6 @@ func (s *Server) pollNode(ctx context.Context, node *model.Node, sc model.Signed
 	if _, err := s.nodeRequest(ctx, node, http.MethodGet, "/v1/health", nil, &h); err != nil {
 		s.logThrottled("poll-"+itoa(node.ID), 60*time.Second, "controller: node %d (%s) unreachable: %v", node.ID, node.Name, err)
 		return
-	}
-	if h.APIToken != "" && h.APIToken != node.APIToken {
-		if err := s.store.UpdateNodeAPIToken(node.ID, h.APIToken); err != nil {
-			log.Printf("controller: save node %d api token: %v", node.ID, err)
-		} else {
-			node.APIToken = h.APIToken
-		}
 	}
 	now := time.Now().Unix()
 	appliedVer := h.ConfigVersion
