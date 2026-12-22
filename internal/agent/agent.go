@@ -608,7 +608,7 @@ func (a *Agent) applyStatic(ctx context.Context, files []model.StaticFile, hash 
 		switch f.Path {
 		case configgen.XrayConfigPath:
 			xrayChanged = true
-		case configgen.HaproxyConfigPath:
+		case configgen.HaproxyConfigPath, configgen.HaproxyMapPath:
 			haproxyChanged = true
 		case configgen.ShadowTLSArgsPath:
 			shadowChanged = true
@@ -658,6 +658,10 @@ func (a *Agent) localPath(p string) string {
 	case configgen.HaproxyConfigPath:
 		if a.cfg.HaproxyConfigPath != "" {
 			return a.cfg.HaproxyConfigPath
+		}
+	case configgen.HaproxyMapPath:
+		if a.cfg.HaproxyConfigPath != "" {
+			return dirOf(a.cfg.HaproxyConfigPath) + "/alloy-routes.map"
 		}
 	case configgen.ShadowTLSArgsPath:
 		if a.cfg.ShadowTLSArgsPath != "" {

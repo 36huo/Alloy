@@ -83,6 +83,14 @@ ensure_haproxy_layout() {
   local domain="$1"
   install -d -m 0755 /etc/haproxy/conf.d
   cat > /etc/haproxy/conf.d/alloy-control.cfg <<'HACONTROL'
+frontend alloy_in
+    bind *:443
+    mode tcp
+    tcp-request inspect-delay 5s
+    tcp-request content accept if { req_ssl_hello_type 1 }
+    use_backend alloy_control if { req_ssl_sni -i -f /etc/haproxy/alloy-control-sni.list }
+    use_backend %[req_ssl_sni,lower,map(/etc/haproxy/alloy-routes.map,alloy_unmatched)]
+
 backend alloy_control
     mode tcp
     server caddy 127.0.0.1:8443
@@ -90,11 +98,17 @@ HACONTROL
   chmod 0644 /etc/haproxy/conf.d/alloy-control.cfg
   if [[ -n "$domain" ]]; then
     printf '%s\n' "$domain" > /etc/haproxy/alloy-control-sni.list
-  else
+  elif [[ ! -f /etc/haproxy/alloy-control-sni.list ]]; then
     : > /etc/haproxy/alloy-control-sni.list
   fi
   chmod 0644 /etc/haproxy/alloy-control-sni.list
+  if [[ ! -f /etc/haproxy/alloy-routes.map ]]; then
+    : > /etc/haproxy/alloy-routes.map
+  fi
+  chmod 0644 /etc/haproxy/alloy-routes.map
 
+  # Controller-managed haproxy.cfg only contains backends; migrate older configs
+  # by removing the inline frontend alloy_in and backend alloy_control blocks.
   python3 - /etc/haproxy/haproxy.cfg <<'PY'
 import re
 import sys
@@ -104,11 +118,12 @@ try:
     lines = open(path).read().splitlines()
 except FileNotFoundError:
     lines = []
-has_frontend = any(
-    not l.startswith((" ", "\t")) and l.strip().startswith("frontend alloy_in")
+is_alloy = any(
+    not l.startswith((" ", "\t"))
+    and (l.strip().startswith("frontend alloy_in") or l.strip().startswith("backend alloy_"))
     for l in lines
 )
-if not has_frontend:
+if not is_alloy:
     lines = """global
     maxconn 4096
 
@@ -119,66 +134,53 @@ defaults
     timeout server 60s
     timeout tunnel 1h
 
-frontend alloy_in
-    bind *:443
+backend alloy_unmatched
     mode tcp
-    tcp-request inspect-delay 5s
-    tcp-request content accept if { req_ssl_hello_type 1 }
 """.splitlines()
-
-# Remove old inline control routes/backends; they now live in static files.
-out = []
-i = 0
-while i < len(lines):
-    l = lines[i]
-    if l.strip().startswith("use_backend alloy_control "):
-        i += 1
-        continue
-    if re.match(r"^\s*backend\s+alloy_control\s*$", l):
-        i += 1
-        while i < len(lines):
-            nl = lines[i]
-            if nl.strip() == "":
-                j = i + 1
-                while j < len(lines) and lines[j].strip() == "":
-                    j += 1
-                if j >= len(lines) or not lines[j].startswith((" ", "\t")):
-                    i = j
-                    break
-                i += 1
-                continue
-            if nl.startswith((" ", "\t")):
-                i += 1
-                continue
-            break
-        continue
-    out.append(l)
-    i += 1
-lines = out
-while lines and lines[-1].strip() == "":
-    lines.pop()
-
-start = None
-for idx, l in enumerate(lines):
-    if not l.startswith((" ", "\t")) and l.strip().startswith("frontend alloy_in"):
-        start = idx
-        break
-if start is None:
-    raise SystemExit("frontend alloy_in not found in haproxy config")
-end = len(lines)
-for idx in range(start + 1, len(lines)):
-    if lines[idx] and not lines[idx].startswith((" ", "\t")):
-        end = idx
-        break
-rule = "    use_backend alloy_control if { req_ssl_sni -i -f /etc/haproxy/alloy-control-sni.list }"
-use_indices = [idx for idx in range(start + 1, end) if lines[idx].strip().startswith("use_backend ")]
-if use_indices:
-    ins = use_indices[-1] + 1
 else:
-    ins = end
-    while ins > start + 1 and lines[ins - 1].strip() == "":
-        ins -= 1
-lines.insert(ins, rule)
+    out = []
+    i = 0
+    while i < len(lines):
+        l = lines[i]
+        top = not l.startswith((" ", "\t"))
+        # frontend alloy_in now lives in conf.d/alloy-control.cfg
+        if top and l.strip().startswith("frontend alloy_in"):
+            i += 1
+            while i < len(lines) and (lines[i].strip() == "" or lines[i].startswith((" ", "\t"))):
+                i += 1
+            continue
+        # backend alloy_control now lives in conf.d/alloy-control.cfg
+        if re.match(r"^\s*backend\s+alloy_control\s*$", l):
+            i += 1
+            while i < len(lines):
+                nl = lines[i]
+                if nl.strip() == "":
+                    j = i + 1
+                    while j < len(lines) and lines[j].strip() == "":
+                        j += 1
+                    if j >= len(lines) or not lines[j].startswith((" ", "\t")):
+                        i = j
+                        break
+                    i += 1
+                    continue
+                if nl.startswith((" ", "\t")):
+                    i += 1
+                    continue
+                break
+            continue
+        out.append(l)
+        i += 1
+    lines = out
+    while lines and lines[-1].strip() == "":
+        lines.pop()
+    has_unmatched = any(
+        not l.startswith((" ", "\t")) and re.match(r"^backend\s+alloy_unmatched\s*$", l.strip())
+        for l in lines
+    )
+    if not has_unmatched:
+        lines.append("")
+        lines.append("backend alloy_unmatched")
+        lines.append("    mode tcp")
 open(path, "w").write("\n".join(lines) + "\n")
 PY
 

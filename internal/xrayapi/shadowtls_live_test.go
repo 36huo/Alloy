@@ -120,6 +120,15 @@ func TestRealShadowTLSXrayChain(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		mapCfg, err := configgen.RenderHaproxyMap(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mapPath := filepath.Join(dir, "alloy-routes.map")
+		if err := os.WriteFile(mapPath, mapCfg, 0644); err != nil {
+			t.Fatal(err)
+		}
+		hapCfg = append(hapCfg, []byte(fmt.Sprintf("\nfrontend alloy_in\n    bind 127.0.0.1:%d\n    mode tcp\n    tcp-request inspect-delay 5s\n    tcp-request content accept if { req_ssl_hello_type 1 }\n    use_backend %%[req_ssl_sni,lower,map(%s,alloy_unmatched)]\n", pubPort, mapPath))...)
 		hapPath := filepath.Join(dir, "haproxy.cfg")
 		if err := os.WriteFile(hapPath, hapCfg, 0644); err != nil {
 			t.Fatal(err)

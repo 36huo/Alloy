@@ -18,14 +18,16 @@ import (
 const (
 	XrayConfigPath    = "/usr/local/etc/xray/config.json"
 	HaproxyConfigPath = "/etc/haproxy/haproxy.cfg"
+	HaproxyMapPath    = "/etc/haproxy/alloy-routes.map"
 	ShadowTLSArgsPath = "/etc/alloy/shadowtls.args"
 
-	// ControlSNIListPath is installed and maintained only by the node install
-	// script. The backend alloy_control itself lives in a separate HAProxy
-	// config file loaded from /etc/haproxy/conf.d/.
-	ControlSNIListPath = "/etc/haproxy/alloy-control-sni.list"
-	ControlBackendPath = "/etc/haproxy/conf.d/alloy-control.cfg"
-	ControlTLSBackend  = "127.0.0.1:8443"
+	// ControlSNIListPath and ControlFrontendPath are installed and maintained
+	// only by the node install script. The static frontend dispatches control
+	// SNI to alloy_control and all data-plane SNI routes through HaproxyMapPath;
+	// the controller-managed haproxy.cfg only contains backends.
+	ControlSNIListPath  = "/etc/haproxy/alloy-control-sni.list"
+	ControlFrontendPath = "/etc/haproxy/conf.d/alloy-control.cfg"
+	ControlTLSBackend   = "127.0.0.1:8443"
 )
 
 // ControlSNIForAPIURL returns the control hostname used to validate conflicts
@@ -427,23 +429,32 @@ func RenderHaproxy(n *model.Node) ([]byte, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "global\n    maxconn 4096\n\n")
 	fmt.Fprintf(&b, "defaults\n    mode tcp\n    timeout connect 5s\n    timeout client 60s\n    timeout server 60s\n    timeout tunnel 1h\n\n")
-	fmt.Fprintf(&b, "frontend alloy_in\n    bind *:%d\n    mode tcp\n    tcp-request inspect-delay 5s\n    tcp-request content accept if { req_ssl_hello_type 1 }\n", n.PublicPort)
-	// The list file and backend alloy_control are static installer-managed
-	// files; controller config pushes reference them but never rewrite them.
-	fmt.Fprintf(&b, "    use_backend alloy_control if { req_ssl_sni -i -f %s }\n", ControlSNIListPath)
-	fmt.Fprintf(&b, "    use_backend alloy_reality if { req_ssl_sni -i %s }\n", n.RealitySNI)
-	fmt.Fprintf(&b, "    use_backend alloy_shadowtls if { req_ssl_sni -i %s }\n", n.ShadowTLSSNI)
-	for i, r := range n.ExtraSNIRoutes {
-		fmt.Fprintf(&b, "    use_backend alloy_sni_%d if { req_ssl_sni -i %s }\n", i, strings.TrimSpace(r.SNI))
-	}
-	b.WriteString("\n")
 	fmt.Fprintf(&b, "backend alloy_reality\n    mode tcp\n    server xray 127.0.0.1:%d\n\n", n.XrayRealityPort)
 	fmt.Fprintf(&b, "backend alloy_shadowtls\n    mode tcp\n    server shadowtls 127.0.0.1:%d\n\n", n.ShadowTLSPort)
+	b.WriteString("backend alloy_unmatched\n    mode tcp\n")
+	if len(n.ExtraSNIRoutes) > 0 {
+		b.WriteString("\n")
+	}
 	for i, r := range n.ExtraSNIRoutes {
 		fmt.Fprintf(&b, "backend alloy_sni_%d\n    mode tcp\n    server target %s\n", i, strings.TrimSpace(r.Target))
 		if i < len(n.ExtraSNIRoutes)-1 {
 			b.WriteString("\n")
 		}
+	}
+	return []byte(b.String()), nil
+}
+
+// RenderHaproxyMap renders the SNI -> backend map consumed by the static
+// frontend in /etc/haproxy/conf.d/alloy-control.cfg.
+func RenderHaproxyMap(n *model.Node) ([]byte, error) {
+	if err := ValidateNode(n); err != nil {
+		return nil, err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s alloy_reality\n", strings.ToLower(n.RealitySNI))
+	fmt.Fprintf(&b, "%s alloy_shadowtls\n", strings.ToLower(n.ShadowTLSSNI))
+	for i, r := range n.ExtraSNIRoutes {
+		fmt.Fprintf(&b, "%s alloy_sni_%d\n", strings.ToLower(strings.TrimSpace(r.SNI)), i)
 	}
 	return []byte(b.String()), nil
 }
@@ -492,6 +503,10 @@ func RenderStatic(n *model.Node) ([]model.StaticFile, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	hapMap, err := RenderHaproxyMap(n)
+	if err != nil {
+		return nil, "", err
+	}
 	stArgs, err := RenderShadowTLSArgs(n)
 	if err != nil {
 		return nil, "", err
@@ -500,6 +515,7 @@ func RenderStatic(n *model.Node) ([]model.StaticFile, string, error) {
 		{Path: XrayConfigPath, Content: string(xrayCfg), Mode: "0600"},
 		{Path: HaproxyConfigPath, Content: string(hapCfg), Mode: "0644"},
 		{Path: ShadowTLSArgsPath, Content: string(stArgs), Mode: "0600"},
+		{Path: HaproxyMapPath, Content: string(hapMap), Mode: "0644"},
 	}
 	return files, HashFiles(files), nil
 }

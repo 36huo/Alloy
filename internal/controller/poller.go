@@ -132,9 +132,9 @@ func itoa(v int64) string {
 	return string(b[i:])
 }
 
-// legacyStaticAgent reports whether the node runs an agent older than v0.1.11,
+// legacyStaticAgent reports whether the node runs an agent older than v0.1.12,
 // which does not load HAProxy configs from /etc/haproxy/conf.d/ and has no
-// static control SNI list file. Pushing the new controller-rendered main config
+// static frontend/control SNI list or dynamic SNI map file. Pushing the new controller-rendered main config
 // to such a node would make HAProxy fail validation, so defer static pushes
 // until the node is redeployed with a newer agent/install script.
 func legacyStaticAgent(version string) bool {
@@ -156,7 +156,7 @@ func legacyStaticAgent(version string) bool {
 	if major != 0 {
 		return false
 	}
-	return minor < 1 || (minor == 1 && patch < 11)
+	return minor < 1 || (minor == 1 && patch < 12)
 }
 
 func (s *Server) pollNode(ctx context.Context, node *model.Node, sc model.SignedConfig) {

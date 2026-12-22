@@ -33,7 +33,7 @@ func TestRenderStatic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 3 || hash == "" {
+	if len(files) != 4 || hash == "" {
 		t.Fatalf("unexpected files/hash: %d %q", len(files), hash)
 	}
 	var cfg map[string]any
@@ -51,8 +51,16 @@ func TestRenderStatic(t *testing.T) {
 			t.Fatalf("xray config missing routing content %q", want)
 		}
 	}
-	if !strings.Contains(files[1].Content, "req_ssl_sni -i www.microsoft.com") || !strings.Contains(files[1].Content, "req_ssl_sni -i www.cloudflare.com") {
-		t.Fatalf("haproxy config missing sni rules:\n%s", files[1].Content)
+	if !strings.Contains(files[1].Content, "backend alloy_reality") || !strings.Contains(files[1].Content, "backend alloy_shadowtls") ||
+		!strings.Contains(files[1].Content, "backend alloy_unmatched") {
+		t.Fatalf("haproxy config missing dynamic backends:\n%s", files[1].Content)
+	}
+	if strings.Contains(files[1].Content, "frontend alloy_in") || strings.Contains(files[1].Content, "alloy_control") {
+		t.Fatalf("controller haproxy config must not own the static frontend/control route:\n%s", files[1].Content)
+	}
+	if !strings.Contains(files[3].Content, "www.microsoft.com alloy_reality\n") ||
+		!strings.Contains(files[3].Content, "www.cloudflare.com alloy_shadowtls\n") {
+		t.Fatalf("haproxy sni map missing routes:\n%s", files[3].Content)
 	}
 	if strings.Contains(files[1].Content, "alloy_fallback") || strings.Contains(files[1].Content, "default_backend") {
 		t.Fatalf("haproxy config should reject unknown SNI without fallback:\n%s", files[1].Content)
@@ -100,6 +108,7 @@ func TestHaproxyConfigSyntax(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg = append(cfg, []byte("\nfrontend test_in\n    bind 127.0.0.1:18443\n    mode tcp\n    default_backend alloy_unmatched\n")...)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "haproxy.cfg")
 	if err := os.WriteFile(path, cfg, 0644); err != nil {
@@ -119,9 +128,13 @@ func TestRenderHaproxyExtraSNI(t *testing.T) {
 		t.Fatal(err)
 	}
 	txt := string(h)
-	if !strings.Contains(txt, "use_backend alloy_sni_0 if { req_ssl_sni -i extra.example.com }") ||
+	m, err := RenderHaproxyMap(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(m), "extra.example.com alloy_sni_0\n") ||
 		!strings.Contains(txt, "backend alloy_sni_0\n    mode tcp\n    server target 127.0.0.1:8443") {
-		t.Fatalf("extra sni route missing:\n%s", txt)
+		t.Fatalf("extra sni route/backend missing:\nmap:\n%s\nconfig:\n%s", m, txt)
 	}
 	// conflicts with reality/sni or duplicate extra routes must be rejected.
 	n.ExtraSNIRoutes = []model.SNIRoute{{SNI: "WWW.CLOUDFLARE.COM", Target: "127.0.0.1:8443"}}
@@ -151,11 +164,8 @@ func TestRenderHaproxyControlSNI(t *testing.T) {
 		t.Fatal(err)
 	}
 	txt := string(h)
-	if !strings.Contains(txt, "use_backend alloy_control if { req_ssl_sni -i -f "+ControlSNIListPath+" }") {
-		t.Fatalf("control sni list route missing:\n%s", txt)
-	}
-	if strings.Contains(txt, "\nbackend alloy_control") {
-		t.Fatalf("backend alloy_control must live in the installer-managed file, not controller config:\n%s", txt)
+	if strings.Contains(txt, "alloy_control") || strings.Contains(txt, "frontend ") {
+		t.Fatalf("controller haproxy config must not own the static control frontend/route:\n%s", txt)
 	}
 	if ControlSNIForAPIURL("http://203.0.113.10:8848") != "" {
 		t.Fatal("http API URL must not produce a control SNI route")

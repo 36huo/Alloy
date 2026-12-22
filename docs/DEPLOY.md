@@ -19,7 +19,10 @@
 
 默认部署模式下 Agent 只监听 `127.0.0.1:8848`，外部访问统一经过 HAProxy 443 → 控制域名 SNI → Caddy 8443（HTTPS）。Caddy 默认监听所有网卡的 8443，也方便直接调测。Caddy 自动为 `<公网IP>.nip.io`（或 `--control-domain` 指定的域名）申请 Let's Encrypt 证书，因此节点需要公网 IPv4、该域名能解析到本机，并且 443 可达（80 保持空闲供 HTTP-01 使用）。节点管理 API 使用每节点单独的 `api_token`（Bearer），节点间同步使用 `cluster_secret`。
 
-HAProxy 使用多配置文件：主配置 `/etc/haproxy/haproxy.cfg` 由 Controller 动态下发；控制面相关配置单独放在 `/etc/haproxy/alloy-control-sni.list` 和 `/etc/haproxy/conf.d/alloy-control.cfg`，只由安装脚本生成，Controller 不会改写。需要新增其他 HAProxy 配置时，也可以直接放到 `/etc/haproxy/conf.d/`（`*.cfg`）。
+HAProxy 使用多配置文件，静态控制面与动态数据面完全分离：
+- 安装脚本生成 `/etc/haproxy/conf.d/alloy-control.cfg`（包含 `frontend alloy_in`、control SNI → `alloy_control` 规则以及 `backend alloy_control` → `127.0.0.1:8443`）和 `/etc/haproxy/alloy-control-sni.list`（控制域名），Controller 不会改写这两个文件；
+- Controller 只下发 `/etc/haproxy/haproxy.cfg`（只包含 `backend alloy_*`）和 `/etc/haproxy/alloy-routes.map`（动态 SNI → backend 映射表，静态 frontend 通过 `map()` 查询）；
+- 其他自定义 HAProxy 配置也可以直接放到 `/etc/haproxy/conf.d/`（`*.cfg`），HAProxy 通过 systemd drop-in 以 `-f /etc/haproxy/haproxy.cfg -f /etc/haproxy/conf.d/` 同时加载。
 
 使用 `--no-tls` 的局域网/测试节点回退为 Agent 直接监听 `0.0.0.0:8848`（明文 HTTP），此时请自行用防火墙或内网隔离保护 8848。
 
@@ -59,7 +62,7 @@ curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
 - 安装 haproxy / Xray / shadow-tls / Caddy 基础组件和 `alloy-agent`；
 - 通过多个公网 IP 查询服务自动检测公网 IPv4（可用 `--public-ip` 覆盖），生成控制域名 `<ip>.nip.io`（可用 `--control-domain` 覆盖）；
 - 写入 Caddy 配置：监听 8443 终止 TLS，反代到 `127.0.0.1:8848`，由 Caddy 自动向 Let's Encrypt 申请证书；
-- 生成静态 HAProxy 控制面文件：`/etc/haproxy/alloy-control-sni.list`（控制域名）和 `/etc/haproxy/conf.d/alloy-control.cfg`（`backend alloy_control` → `127.0.0.1:8443`），主配置通过 `-f /etc/haproxy/conf.d/` 加载它们；
+- 生成静态 HAProxy 控制面文件：`/etc/haproxy/alloy-control-sni.list`（控制域名）和 `/etc/haproxy/conf.d/alloy-control.cfg`（静态 `frontend alloy_in` + `backend alloy_control` → `127.0.0.1:8443`），并通过 systemd drop-in 以 `-f /etc/haproxy/haproxy.cfg -f /etc/haproxy/conf.d/` 加载；
 - 在节点本地生成该 VPS 独立的 `api_token`，写入 `/etc/alloy/agent.json`，启动 Agent；
 - 等待 HTTPS 控制入口就绪（证书签发成功）后，打印 `API URL`（`https://<ip>.nip.io`）和 `api_token`。
 
