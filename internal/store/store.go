@@ -106,7 +106,8 @@ func (s *Store) migrate() error {
 			provider_drain_percent INTEGER NOT NULL DEFAULT 90,
 			extra_sni_routes TEXT NOT NULL DEFAULT '[]',
 			xray_custom_rules TEXT NOT NULL DEFAULT '[]',
-			user_billing_factor INTEGER NOT NULL DEFAULT 0
+			user_billing_factor INTEGER NOT NULL DEFAULT 0,
+			manual_drain INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE TABLE IF NOT EXISTS users (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -183,6 +184,7 @@ func (s *Store) migrate() error {
 			{"extra_sni_routes", "TEXT NOT NULL DEFAULT '[]'"},
 			{"xray_custom_rules", "TEXT NOT NULL DEFAULT '[]'"},
 			{"user_billing_factor", "INTEGER NOT NULL DEFAULT 0"},
+			{"manual_drain", "INTEGER NOT NULL DEFAULT 0"},
 		},
 		"users": {
 			{"password_hash", "TEXT NOT NULL DEFAULT ''"},
@@ -372,21 +374,23 @@ func (s *Store) DeleteSession(token string) error {
 
 // ---- nodes ----
 
-const nodeCols = `id,name,public_host,public_port,reality_sni,reality_target,reality_private_key,reality_public_key,reality_short_id,shadowtls_sni,shadowtls_target,shadowtls_password,shadowtls_port,xray_reality_port,xray_ss_port,xray_api_port,ss_method,ss_server_psk,fallback_target,reset_day,enabled,static_hash,created_at,updated_at,api_url,api_token,provider_quota_bytes,provider_reset_day,provider_reset_time,provider_count_mode,provider_drain_percent,extra_sni_routes,xray_custom_rules,user_billing_factor`
+const nodeCols = `id,name,public_host,public_port,reality_sni,reality_target,reality_private_key,reality_public_key,reality_short_id,shadowtls_sni,shadowtls_target,shadowtls_password,shadowtls_port,xray_reality_port,xray_ss_port,xray_api_port,ss_method,ss_server_psk,fallback_target,reset_day,enabled,static_hash,created_at,updated_at,api_url,api_token,provider_quota_bytes,provider_reset_day,provider_reset_time,provider_count_mode,provider_drain_percent,extra_sni_routes,xray_custom_rules,user_billing_factor,manual_drain`
 
 func scanNode(sc interface{ Scan(...any) error }) (*model.Node, error) {
 	n := &model.Node{}
 	var enabled int
 	var extraJSON, rulesJSON string
+	var manualDrain int
 	err := sc.Scan(&n.ID, &n.Name, &n.PublicHost, &n.PublicPort, &n.RealitySNI, &n.RealityTarget,
 		&n.RealityPrivateKey, &n.RealityPublicKey, &n.RealityShortID, &n.ShadowTLSSNI, &n.ShadowTLSTarget,
 		&n.ShadowTLSPassword, &n.ShadowTLSPort, &n.XrayRealityPort, &n.XraySSPort, &n.XrayAPIPort,
 		&n.SSMethod, &n.SSServerPSK, &n.FallbackTarget, &n.ResetDay, &enabled, &n.StaticHash, &n.CreatedAt, &n.UpdatedAt,
-		&n.APIURL, &n.APIToken, &n.ProviderQuotaBytes, &n.ProviderResetDay, &n.ProviderResetTime, &n.ProviderCountMode, &n.ProviderDrainPercent, &extraJSON, &rulesJSON, &n.UserBillingFactor)
+		&n.APIURL, &n.APIToken, &n.ProviderQuotaBytes, &n.ProviderResetDay, &n.ProviderResetTime, &n.ProviderCountMode, &n.ProviderDrainPercent, &extraJSON, &rulesJSON, &n.UserBillingFactor, &manualDrain)
 	if err != nil {
 		return nil, err
 	}
 	n.Enabled = enabled != 0
+	n.ManualDrain = manualDrain != 0
 	if extraJSON != "" {
 		_ = json.Unmarshal([]byte(extraJSON), &n.ExtraSNIRoutes)
 	}
@@ -424,13 +428,13 @@ func (s *Store) CreateNode(n *model.Node) (int64, error) {
 	if len(rulesJSON) == 0 || string(rulesJSON) == "null" {
 		rulesJSON = []byte("[]")
 	}
-	res, err := s.db.Exec(`INSERT INTO nodes(name,public_host,public_port,reality_sni,reality_target,reality_private_key,reality_public_key,reality_short_id,shadowtls_sni,shadowtls_target,shadowtls_password,shadowtls_port,xray_reality_port,xray_ss_port,xray_api_port,ss_method,ss_server_psk,fallback_target,reset_day,enabled,static_hash,token_hash,created_at,updated_at,api_url,api_token,provider_quota_bytes,provider_reset_day,provider_reset_time,provider_count_mode,provider_drain_percent,extra_sni_routes,xray_custom_rules,user_billing_factor)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	res, err := s.db.Exec(`INSERT INTO nodes(name,public_host,public_port,reality_sni,reality_target,reality_private_key,reality_public_key,reality_short_id,shadowtls_sni,shadowtls_target,shadowtls_password,shadowtls_port,xray_reality_port,xray_ss_port,xray_api_port,ss_method,ss_server_psk,fallback_target,reset_day,enabled,static_hash,token_hash,created_at,updated_at,api_url,api_token,provider_quota_bytes,provider_reset_day,provider_reset_time,provider_count_mode,provider_drain_percent,extra_sni_routes,xray_custom_rules,user_billing_factor,manual_drain)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		n.Name, n.PublicHost, n.PublicPort, n.RealitySNI, n.RealityTarget, n.RealityPrivateKey, n.RealityPublicKey,
 		n.RealityShortID, n.ShadowTLSSNI, n.ShadowTLSTarget, n.ShadowTLSPassword, n.ShadowTLSPort,
 		n.XrayRealityPort, n.XraySSPort, n.XrayAPIPort, n.SSMethod, n.SSServerPSK, n.FallbackTarget,
 		n.ResetDay, boolInt(n.Enabled), n.StaticHash, tokenHash(n.APIToken), n.CreatedAt, n.UpdatedAt,
-		n.APIURL, n.APIToken, n.ProviderQuotaBytes, n.ProviderResetDay, n.ProviderResetTime, n.ProviderCountMode, n.ProviderDrainPercent, string(extraJSON), string(rulesJSON), n.UserBillingFactor)
+		n.APIURL, n.APIToken, n.ProviderQuotaBytes, n.ProviderResetDay, n.ProviderResetTime, n.ProviderCountMode, n.ProviderDrainPercent, string(extraJSON), string(rulesJSON), n.UserBillingFactor, boolInt(n.ManualDrain))
 	if err != nil {
 		return 0, err
 	}
@@ -449,12 +453,12 @@ func (s *Store) UpdateNode(n *model.Node) error {
 	if len(rulesJSON) == 0 || string(rulesJSON) == "null" {
 		rulesJSON = []byte("[]")
 	}
-	_, err := s.db.Exec(`UPDATE nodes SET name=?,public_host=?,public_port=?,reality_sni=?,reality_target=?,reality_private_key=?,reality_public_key=?,reality_short_id=?,shadowtls_sni=?,shadowtls_target=?,shadowtls_password=?,shadowtls_port=?,xray_reality_port=?,xray_ss_port=?,xray_api_port=?,ss_method=?,ss_server_psk=?,fallback_target=?,reset_day=?,enabled=?,static_hash=?,updated_at=?,api_url=?,provider_quota_bytes=?,provider_reset_day=?,provider_reset_time=?,provider_count_mode=?,provider_drain_percent=?,extra_sni_routes=?,xray_custom_rules=?,user_billing_factor=? WHERE id=?`,
+	_, err := s.db.Exec(`UPDATE nodes SET name=?,public_host=?,public_port=?,reality_sni=?,reality_target=?,reality_private_key=?,reality_public_key=?,reality_short_id=?,shadowtls_sni=?,shadowtls_target=?,shadowtls_password=?,shadowtls_port=?,xray_reality_port=?,xray_ss_port=?,xray_api_port=?,ss_method=?,ss_server_psk=?,fallback_target=?,reset_day=?,enabled=?,static_hash=?,updated_at=?,api_url=?,provider_quota_bytes=?,provider_reset_day=?,provider_reset_time=?,provider_count_mode=?,provider_drain_percent=?,extra_sni_routes=?,xray_custom_rules=?,user_billing_factor=?,manual_drain=? WHERE id=?`,
 		n.Name, n.PublicHost, n.PublicPort, n.RealitySNI, n.RealityTarget, n.RealityPrivateKey, n.RealityPublicKey,
 		n.RealityShortID, n.ShadowTLSSNI, n.ShadowTLSTarget, n.ShadowTLSPassword, n.ShadowTLSPort,
 		n.XrayRealityPort, n.XraySSPort, n.XrayAPIPort, n.SSMethod, n.SSServerPSK, n.FallbackTarget,
 		n.ResetDay, boolInt(n.Enabled), n.StaticHash, n.UpdatedAt,
-		n.APIURL, n.ProviderQuotaBytes, n.ProviderResetDay, n.ProviderResetTime, n.ProviderCountMode, n.ProviderDrainPercent, string(extraJSON), string(rulesJSON), n.UserBillingFactor, n.ID)
+		n.APIURL, n.ProviderQuotaBytes, n.ProviderResetDay, n.ProviderResetTime, n.ProviderCountMode, n.ProviderDrainPercent, string(extraJSON), string(rulesJSON), n.UserBillingFactor, boolInt(n.ManualDrain), n.ID)
 	return err
 }
 

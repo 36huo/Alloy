@@ -441,7 +441,7 @@ func (a *Agent) handleHealth(w http.ResponseWriter, r *http.Request) {
 		StaticHash:           a.st.StaticHash,
 		ManageStatic:         a.cfg.ManageStatic,
 		Epoch:                a.st.Epoch,
-		Drained:              a.st.Draining,
+		Drained:              a.st.Draining || policy.ManualDrain,
 		NodeQuotaCycle:       a.st.NodeQuotaCycle,
 		NodeQuotaRx:          a.st.NodeQuotaRx,
 		NodeQuotaTx:          a.st.NodeQuotaTx,
@@ -717,6 +717,9 @@ func (a *Agent) reconcile(ctx context.Context) {
 
 func (a *Agent) computeDesired(cfg *model.ConfigPayload, draining bool, now time.Time) []model.DesiredUser {
 	if cfg == nil || draining {
+		return nil
+	}
+	if policyForNode(cfg, a.nodeID()).ManualDrain {
 		return nil
 	}
 	defaultReset, loc := settingsFor(cfg)

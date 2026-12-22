@@ -131,6 +131,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/nodes/{id}", s.requireAdmin(s.handleUpdateNode))
 	s.mux.HandleFunc("DELETE /api/nodes/{id}", s.requireAdmin(s.handleDeleteNode))
 	s.mux.HandleFunc("GET /api/nodes/{id}/bundle", s.requireAdmin(s.handleNodeBundle))
+	s.mux.HandleFunc("POST /api/nodes/{id}/drain", s.requireAdmin(s.handleNodeDrain))
 	s.mux.HandleFunc("GET /api/users", s.requireAdmin(s.handleListUsers))
 	s.mux.HandleFunc("POST /api/users", s.requireAdmin(s.handleCreateUser))
 	s.mux.HandleFunc("GET /api/users/{id}", s.requireAdmin(s.handleGetUser))

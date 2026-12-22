@@ -84,4 +84,33 @@ func TestWaitModeControllerAssignsNodeIDAndToken(t *testing.T) {
 		}
 		return nodes[0].Online && nodes[0].Status != nil && nodes[0].Status.XrayOK
 	})
+	// Manual drain removes all users, resume restores them.
+	if code := api.do("POST", "/api/nodes/"+itoa(nodeResp.Node.ID)+"/drain", map[string]any{"drain": true}, nil); code != 200 {
+		t.Fatalf("manual drain: %d", code)
+	}
+	waitFor(t, 5*time.Second, "manual drain removes users", func() bool {
+		u, _ := mock.ListUsers(context.Background(), model.RealityInboundTag)
+		if len(u) != 0 {
+			return false
+		}
+		var nodes []controller.NodeView
+		if api.do("GET", "/api/nodes", nil, &nodes) != 200 || len(nodes) != 1 {
+			return false
+		}
+		return nodes[0].ManualDrain && nodes[0].Drained
+	})
+	if code := api.do("POST", "/api/nodes/"+itoa(nodeResp.Node.ID)+"/drain", map[string]any{"drain": false}, nil); code != 200 {
+		t.Fatalf("manual resume: %d", code)
+	}
+	waitFor(t, 5*time.Second, "manual resume restores users", func() bool {
+		u, _ := mock.ListUsers(context.Background(), model.RealityInboundTag)
+		if len(u) != 1 {
+			return false
+		}
+		var nodes []controller.NodeView
+		if api.do("GET", "/api/nodes", nil, &nodes) != 200 || len(nodes) != 1 {
+			return false
+		}
+		return !nodes[0].ManualDrain && !nodes[0].Drained
+	})
 }

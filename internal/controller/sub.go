@@ -65,7 +65,7 @@ func (s *Server) usableNodes(now time.Time) ([]model.Node, error) {
 	}
 	var out []model.Node
 	for _, n := range nodes {
-		if !n.Enabled {
+		if !n.Enabled || n.ManualDrain {
 			continue
 		}
 		if st, ok := statuses[n.ID]; ok {

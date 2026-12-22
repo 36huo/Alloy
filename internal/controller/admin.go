@@ -367,6 +367,33 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+func (s *Server) handleNodeDrain(w http.ResponseWriter, r *http.Request) {
+	n, err := s.nodeByID(r)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "node not found")
+		return
+	}
+	var req struct {
+		Drain bool `json:"drain"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	n.ManualDrain = req.Drain
+	if err := s.store.UpdateNode(n); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.bumpConfigVersion()
+	action := "node.drain"
+	if !req.Drain {
+		action = "node.resume"
+	}
+	s.store.AddAudit(adminFrom(r).Username, action, fmt.Sprintf("node %d %s", n.ID, n.Name))
+	writeJSON(w, http.StatusOK, map[string]any{"node": n})
+}
+
 func (s *Server) handleNodeBundle(w http.ResponseWriter, r *http.Request) {
 	node, err := s.nodeByID(r)
 	if err != nil {

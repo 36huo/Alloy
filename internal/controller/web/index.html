@@ -414,7 +414,8 @@ async function renderNodes(root){
           <div><span class="badge ${n.online?'ok':''}"><span class="dot ${n.online?'on':''}"></span>${n.online?'在线':'离线'}</span></div>
           ${n.status && n.status.message ? `<div class="small muted" style="margin-top:4px;max-width:220px;word-break:break-word">${esc(n.status.message)}</div>`:''}
           ${n.enabled?'':'<div class="badge bad" style="margin-top:4px">节点已禁用</div>'}
-          ${n.drained?'<div class="badge warn" style="margin-top:4px">流量保护已 drain</div>':''}
+          ${n.manual_drain?'<div class="badge warn" style="margin-top:4px">手工 Drain</div>':''}
+          ${n.drained && !n.manual_drain?'<div class="badge warn" style="margin-top:4px">流量保护已 drain</div>':''}
           ${n.status && (n.status.sync_peers||[]).some(p=>p.last_error)?'<div class="badge warn" style="margin-top:4px">节点同步异常</div>':''}
         </td>
         <td class="mono">${n.active_users}</td>
@@ -422,6 +423,7 @@ async function renderNodes(root){
         <td><div class="actions">
           <button class="btn secondary small" data-edit="${n.id}">编辑</button>
           <button class="btn secondary small" data-bundle="${n.id}">配置</button>
+          <button class="btn secondary small" data-drain="${n.id}">${n.manual_drain?'恢复运行':'手工 Drain'}</button>
           <button class="btn secondary small" data-sync="${n.id}">同步状态</button>
           <button class="btn danger small" data-del="${n.id}">删除</button>
         </div></td>
@@ -431,6 +433,16 @@ async function renderNodes(root){
   $('#add-node').onclick = () => openNodeForm(null);
   $$('[data-edit]', root).forEach(b => b.onclick = () => openNodeForm(nodes.find(n => n.id == b.dataset.edit)));
   $$('[data-sync]', root).forEach(b => b.onclick = () => openSyncModal(nodes.find(n => n.id == b.dataset.sync), nodes));
+  $$('[data-drain]', root).forEach(b => b.onclick = async () => {
+    const n = nodes.find(x => x.id == b.dataset.drain);
+    const drain = !n.manual_drain;
+    if (!confirm(drain ? `对 ${n.name} 执行手工 Drain？该节点会移除全部用户、停止服务。` : `恢复 ${n.name} 运行？`)) return;
+    try {
+      await api(`/api/nodes/${n.id}/drain`, {method:'POST', body:{drain}});
+      toast(drain ? '已执行手工 Drain' : '节点已恢复运行');
+      render();
+    } catch(e){ toast(e.message, true); }
+  });
   $$('[data-del]', root).forEach(b => b.onclick = async () => {
     const n = nodes.find(x => x.id == b.dataset.del);
     if (!confirm(`删除节点 ${n.name}？其流量记录也会被删除。`)) return;

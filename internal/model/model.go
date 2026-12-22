@@ -50,6 +50,7 @@ type Node struct {
 	ProviderCountMode    string           `json:"provider_count_mode"`
 	ProviderDrainPercent int              `json:"provider_drain_percent"`
 	UserBillingFactor    int              `json:"user_billing_factor"`
+	ManualDrain          bool             `json:"manual_drain"`
 	CreatedAt            int64            `json:"created_at"`
 	UpdatedAt            int64            `json:"updated_at"`
 }
@@ -66,6 +67,7 @@ type NodePolicy struct {
 	ProviderCountMode    string `json:"provider_count_mode"`
 	ProviderDrainPercent int    `json:"provider_drain_percent"`
 	UserBillingFactor    int    `json:"user_billing_factor"`
+	ManualDrain          bool   `json:"manual_drain"`
 }
 
 // EffectiveUserBillingFactor returns the percentage used to scale Xray user
@@ -91,6 +93,7 @@ func (n Node) Policy() NodePolicy {
 		ProviderCountMode:    n.ProviderCountMode,
 		ProviderDrainPercent: n.ProviderDrainPercent,
 		UserBillingFactor:    n.UserBillingFactor,
+		ManualDrain:          n.ManualDrain,
 	}
 }
 
