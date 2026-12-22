@@ -274,7 +274,7 @@ func TestEndToEndDistributed(t *testing.T) {
 			UAFilter string `json:"ua_filter"`
 		} `json:"subscription"`
 	}
-	if code := uapi.do("PUT", "/api/user/subscription/ua", map[string]string{"ua_filter": "Go-http-client"}, &uaResp); code != 200 || uaResp.Subscription.UAFilter != "Go-http-client" {
+	if code := uapi.do("PUT", "/api/user/subscription/ua", map[string]string{"ua_filter": "Go-http-client/1.1"}, &uaResp); code != 200 || uaResp.Subscription.UAFilter != "Go-http-client/1.1" {
 		t.Fatalf("set test ua filter: %d %+v", code, uaResp)
 	}
 
@@ -387,12 +387,12 @@ func TestEndToEndDistributed(t *testing.T) {
 		}
 	}
 
-	// Subscription User-Agent whitelist: mismatch returns 403, match succeeds.
-	if code := uapi.do("PUT", "/api/user/subscription/ua", map[string]string{"ua_filter": "clash-verge, v2rayN/"}, &uaResp); code != 200 {
+	// Subscription User-Agent limit: exact match required, mismatch returns 403.
+	if code := uapi.do("PUT", "/api/user/subscription/ua", map[string]string{"ua_filter": "Clash-Verge/v1.7.0"}, &uaResp); code != 200 {
 		t.Fatalf("set ua filter: %d", code)
 	}
-	if uaResp.Subscription.UAFilter != "clash-verge\nv2rayN/" {
-		t.Fatalf("unexpected normalized ua filter: %q", uaResp.Subscription.UAFilter)
+	if uaResp.Subscription.UAFilter != "Clash-Verge/v1.7.0" {
+		t.Fatalf("unexpected ua filter: %q", uaResp.Subscription.UAFilter)
 	}
 	uaReq, _ := http.NewRequest("GET", ts.URL+subPath, nil)
 	uaReq.Header.Set("User-Agent", "curl/8.0")
@@ -404,6 +404,16 @@ func TestEndToEndDistributed(t *testing.T) {
 	if uaRespHTTP.StatusCode != http.StatusForbidden {
 		t.Fatalf("disallowed UA should get 403, got %d", uaRespHTTP.StatusCode)
 	}
+	uaReqPartial, _ := http.NewRequest("GET", ts.URL+subPath, nil)
+	uaReqPartial.Header.Set("User-Agent", "Clash-Verge/v1.7")
+	uaRespHTTPPartial, err := http.DefaultClient.Do(uaReqPartial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uaRespHTTPPartial.Body.Close()
+	if uaRespHTTPPartial.StatusCode != http.StatusForbidden {
+		t.Fatalf("partial UA should get 403, got %d", uaRespHTTPPartial.StatusCode)
+	}
 	uaReq2, _ := http.NewRequest("GET", ts.URL+subPath, nil)
 	uaReq2.Header.Set("User-Agent", "Clash-Verge/v1.7.0")
 	uaRespHTTP2, err := http.DefaultClient.Do(uaReq2)
@@ -412,7 +422,7 @@ func TestEndToEndDistributed(t *testing.T) {
 	}
 	uaRespHTTP2.Body.Close()
 	if uaRespHTTP2.StatusCode != http.StatusOK {
-		t.Fatalf("allowed UA should get 200, got %d", uaRespHTTP2.StatusCode)
+		t.Fatalf("exact UA should get 200, got %d", uaRespHTTP2.StatusCode)
 	}
 	if code := uapi.do("PUT", "/api/user/subscription/ua", map[string]string{"ua_filter": ""}, &uaResp); code != 400 {
 		t.Fatalf("empty ua filter should be rejected, got %d", code)
@@ -420,7 +430,7 @@ func TestEndToEndDistributed(t *testing.T) {
 	if code := uapi.do("PUT", "/api/user/subscription/ua", map[string]string{"ua_filter": "abc"}, &uaResp); code != 400 {
 		t.Fatalf("short ua filter should be rejected, got %d", code)
 	}
-	if code := uapi.do("PUT", "/api/user/subscription/ua", map[string]string{"ua_filter": "Go-http-client"}, &uaResp); code != 200 || uaResp.Subscription.UAFilter != "Go-http-client" {
+	if code := uapi.do("PUT", "/api/user/subscription/ua", map[string]string{"ua_filter": "Go-http-client/1.1"}, &uaResp); code != 200 || uaResp.Subscription.UAFilter != "Go-http-client/1.1" {
 		t.Fatalf("restore test ua filter: %d %+v", code, uaResp)
 	}
 	resp, err = http.Get(ts.URL + subPath)

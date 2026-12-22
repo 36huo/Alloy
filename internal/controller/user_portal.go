@@ -279,9 +279,13 @@ func (s *Server) handleUserSubSetUA(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	filter := normalizeUAFilter(req.UAFilter)
+	filter := strings.TrimSpace(req.UAFilter)
 	if filter == "" {
 		writeErr(w, http.StatusBadRequest, "ua_filter cannot be empty")
+		return
+	}
+	if strings.ContainsAny(filter, "\r\n") {
+		writeErr(w, http.StatusBadRequest, "ua_filter must be a single line")
 		return
 	}
 	if utf8.RuneCountInString(filter) < 8 {
@@ -290,10 +294,6 @@ func (s *Server) handleUserSubSetUA(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(filter) > 1024 {
 		writeErr(w, http.StatusBadRequest, "ua_filter too long (max 1024 characters)")
-		return
-	}
-	if len(splitUAFilter(filter)) > 20 {
-		writeErr(w, http.StatusBadRequest, "too many user-agent entries (max 20)")
 		return
 	}
 	if err := s.store.UpdateUserSubUAFilter(u.ID, filter); err != nil {

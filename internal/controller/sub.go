@@ -40,39 +40,14 @@ func (s *Server) subscriptionUser(r *http.Request) (*model.User, int, string) {
 	return u, http.StatusOK, ""
 }
 
-// splitUAFilter accepts comma- or newline-separated User-Agent keywords.
-func splitUAFilter(raw string) []string {
-	parts := strings.FieldsFunc(raw, func(r rune) bool {
-		return r == ',' || r == '\r' || r == '\n'
-	})
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-func normalizeUAFilter(raw string) string {
-	return strings.Join(splitUAFilter(raw), "\n")
-}
-
+// uaAllowed performs a strict, case-sensitive match against the complete
+// User-Agent string. Each user must always have a non-empty UA value.
 func uaAllowed(filter, ua string) bool {
-	tokens := splitUAFilter(filter)
-	if len(tokens) == 0 {
-		return true
-	}
-	ua = strings.ToLower(strings.TrimSpace(ua))
-	if ua == "" {
+	filter = strings.TrimSpace(filter)
+	if filter == "" {
 		return false
 	}
-	for _, tok := range tokens {
-		if strings.Contains(ua, strings.ToLower(tok)) {
-			return true
-		}
-	}
-	return false
+	return ua == filter
 }
 
 func (s *Server) setSubHeaders(w http.ResponseWriter, u *model.User, filename string) {

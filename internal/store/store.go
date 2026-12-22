@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	_ "modernc.org/sqlite"
 
@@ -236,27 +237,36 @@ func (s *Store) migrate() error {
 			}
 		}
 	}
-	// Ensure every user has a non-empty default User-Agent code (8 digits).
-	rows, err := s.db.Query(`SELECT id FROM users WHERE sub_ua_filter=''`)
+	// Ensure every user has a valid single-line User-Agent value (>= 8 chars).
+	// Empty, multi-line, or too-short legacy values get a fresh 8-digit default.
+	rows, err := s.db.Query(`SELECT id, sub_ua_filter FROM users`)
 	if err != nil {
 		return err
 	}
-	var ids []int64
+	type uaFix struct {
+		id     int64
+		filter string
+	}
+	var fixes []uaFix
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var filter string
+		if err := rows.Scan(&id, &filter); err != nil {
 			rows.Close()
 			return err
 		}
-		ids = append(ids, id)
+		filter = strings.TrimSpace(filter)
+		if filter == "" || strings.ContainsAny(filter, "\r\n") || utf8.RuneCountInString(filter) < 8 {
+			fixes = append(fixes, uaFix{id: id})
+		}
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
 		return err
 	}
 	rows.Close()
-	for _, id := range ids {
-		if _, err := s.db.Exec(`UPDATE users SET sub_ua_filter=? WHERE id=?`, randomDigits(8), id); err != nil {
+	for _, f := range fixes {
+		if _, err := s.db.Exec(`UPDATE users SET sub_ua_filter=? WHERE id=?`, randomDigits(8), f.id); err != nil {
 			return err
 		}
 	}
