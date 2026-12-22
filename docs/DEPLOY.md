@@ -146,6 +146,7 @@ systemctl enable --now xray shadowtls haproxy alloy-agent
   - `/api/sub/<token>/v2rayn`：base64 的 `vless://` 链接列表
   - 兼容保留：`/api/sub/<token>/singbox`（仅 VLESS）、`/api/sub/<token>/links`（同 v2rayN）
 - 订阅 token 有效期 30 分钟：用户登录后在门户中点击“续期”可延长 30 分钟，续期不会更换订阅地址；只有点击“重新生成订阅地址”才会生成新地址并立刻作废旧地址。过期或未激活的订阅地址返回 403。
+- 订阅 User-Agent 白名单：用户可在门户“我的订阅”中设置允许拉取订阅的 User-Agent 关键词（逗号或换行分隔，不区分大小写子串匹配，留空不限制）；不匹配时订阅接口返回 403。
 - 模板优先级：用户自定义模板 > 管理员默认模板（面板“模板”页） > 内置默认模板。
 - 管理员默认模板：控制台“模板”页可编辑默认 Clash（`{{PROXIES}}`、`{{PROXY_NAMES}}`）和 Surge（`{{MANAGED_CONFIG}}`、`{{PROXY_LINES}}`、`{{PROXY_NAMES}}`）模板，保存后立即对未自定义模板的用户生效；可随时恢复内置默认。
 - 用户自定义模板：门户“自定义订阅模板”中覆盖自己的模板，留空即回落到管理员默认模板；保存时校验占位符和 Clash YAML 语法。

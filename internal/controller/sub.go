@@ -34,7 +34,45 @@ func (s *Server) subscriptionUser(r *http.Request) (*model.User, int, string) {
 	if u.ExpiresAt > 0 && now > u.ExpiresAt {
 		return nil, http.StatusForbidden, "user expired"
 	}
+	if !uaAllowed(u.SubUAFilter, r.UserAgent()) {
+		return nil, http.StatusForbidden, "user-agent not allowed"
+	}
 	return u, http.StatusOK, ""
+}
+
+// splitUAFilter accepts comma- or newline-separated User-Agent keywords.
+func splitUAFilter(raw string) []string {
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == '\r' || r == '\n'
+	})
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func normalizeUAFilter(raw string) string {
+	return strings.Join(splitUAFilter(raw), "\n")
+}
+
+func uaAllowed(filter, ua string) bool {
+	tokens := splitUAFilter(filter)
+	if len(tokens) == 0 {
+		return true
+	}
+	ua = strings.ToLower(strings.TrimSpace(ua))
+	if ua == "" {
+		return false
+	}
+	for _, tok := range tokens {
+		if strings.Contains(ua, strings.ToLower(tok)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) setSubHeaders(w http.ResponseWriter, u *model.User, filename string) {

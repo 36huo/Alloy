@@ -145,6 +145,7 @@ type User struct {
 	SSKey         string `json:"ss_key"`
 	SubToken      string `json:"sub_token"`
 	SubExpiresAt  int64  `json:"sub_expires_at"`
+	SubUAFilter   string `json:"sub_ua_filter"`
 	PasswordHash  string `json:"-"`
 	ClashTemplate string `json:"-"`
 	SurgeTemplate string `json:"-"`

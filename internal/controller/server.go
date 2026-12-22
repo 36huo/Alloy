@@ -151,6 +151,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/user/template", s.requireUser(s.handleUserPutTemplate))
 	s.mux.HandleFunc("POST /api/user/subscription/renew", s.requireUser(s.handleUserSubRenew))
 	s.mux.HandleFunc("POST /api/user/subscription/rotate", s.requireUser(s.handleUserSubRotate))
+	s.mux.HandleFunc("PUT /api/user/subscription/ua", s.requireUser(s.handleUserSubSetUA))
 
 	s.mux.HandleFunc("GET /api/sub/{token}/clash", s.handleSubClash)
 	s.mux.HandleFunc("GET /api/sub/{token}/surge", s.handleSubSurge)

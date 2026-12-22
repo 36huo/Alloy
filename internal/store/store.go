@@ -120,6 +120,7 @@ func (s *Store) migrate() error {
 			password_hash TEXT NOT NULL DEFAULT '',
 			clash_template TEXT NOT NULL DEFAULT '',
 			surge_template TEXT NOT NULL DEFAULT '',
+			sub_ua_filter TEXT NOT NULL DEFAULT '',
 			enabled INTEGER NOT NULL DEFAULT 1,
 			quota_bytes INTEGER NOT NULL DEFAULT 0,
 			reset_day INTEGER NOT NULL DEFAULT 0,
@@ -191,6 +192,7 @@ func (s *Store) migrate() error {
 			{"sub_expires_at", "INTEGER NOT NULL DEFAULT 0"},
 			{"clash_template", "TEXT NOT NULL DEFAULT ''"},
 			{"surge_template", "TEXT NOT NULL DEFAULT ''"},
+			{"sub_ua_filter", "TEXT NOT NULL DEFAULT ''"},
 		},
 		"node_status": {
 			{"config_version", "INTEGER NOT NULL DEFAULT 0"},
@@ -577,12 +579,12 @@ func (s *Store) ListNodeStatuses() (map[int64]model.NodeStatus, error) {
 
 // ---- users ----
 
-const userCols = `id,username,remark,uuid,ss_key,sub_token,sub_expires_at,password_hash,clash_template,surge_template,enabled,quota_bytes,reset_day,expires_at,created_at,updated_at`
+const userCols = `id,username,remark,uuid,ss_key,sub_token,sub_expires_at,password_hash,clash_template,surge_template,sub_ua_filter,enabled,quota_bytes,reset_day,expires_at,created_at,updated_at`
 
 func scanUser(sc interface{ Scan(...any) error }) (*model.User, error) {
 	u := &model.User{}
 	var enabled int
-	err := sc.Scan(&u.ID, &u.Username, &u.Remark, &u.UUID, &u.SSKey, &u.SubToken, &u.SubExpiresAt, &u.PasswordHash, &u.ClashTemplate, &u.SurgeTemplate, &enabled, &u.QuotaBytes, &u.ResetDay, &u.ExpiresAt, &u.CreatedAt, &u.UpdatedAt)
+	err := sc.Scan(&u.ID, &u.Username, &u.Remark, &u.UUID, &u.SSKey, &u.SubToken, &u.SubExpiresAt, &u.PasswordHash, &u.ClashTemplate, &u.SurgeTemplate, &u.SubUAFilter, &enabled, &u.QuotaBytes, &u.ResetDay, &u.ExpiresAt, &u.CreatedAt, &u.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -596,8 +598,8 @@ func (s *Store) CreateUser(u *model.User) (int64, error) {
 		u.CreatedAt = now
 	}
 	u.UpdatedAt = now
-	res, err := s.db.Exec(`INSERT INTO users(username,remark,uuid,ss_key,sub_token,sub_expires_at,password_hash,enabled,quota_bytes,reset_day,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		u.Username, u.Remark, u.UUID, u.SSKey, u.SubToken, u.SubExpiresAt, u.PasswordHash, boolInt(u.Enabled), u.QuotaBytes, u.ResetDay, u.ExpiresAt, u.CreatedAt, u.UpdatedAt)
+	res, err := s.db.Exec(`INSERT INTO users(username,remark,uuid,ss_key,sub_token,sub_expires_at,password_hash,clash_template,surge_template,sub_ua_filter,enabled,quota_bytes,reset_day,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		u.Username, u.Remark, u.UUID, u.SSKey, u.SubToken, u.SubExpiresAt, u.PasswordHash, u.ClashTemplate, u.SurgeTemplate, u.SubUAFilter, boolInt(u.Enabled), u.QuotaBytes, u.ResetDay, u.ExpiresAt, u.CreatedAt, u.UpdatedAt)
 	if err != nil {
 		return 0, err
 	}
@@ -666,6 +668,11 @@ func (s *Store) UpdateUserTemplates(id int64, clashTemplate, surgeTemplate strin
 
 func (s *Store) UpdateUserSubscription(id int64, token string, expiresAt int64) error {
 	_, err := s.db.Exec(`UPDATE users SET sub_token=?,sub_expires_at=?,updated_at=? WHERE id=?`, token, expiresAt, time.Now().Unix(), id)
+	return err
+}
+
+func (s *Store) UpdateUserSubUAFilter(id int64, filter string) error {
+	_, err := s.db.Exec(`UPDATE users SET sub_ua_filter=?,updated_at=? WHERE id=?`, filter, time.Now().Unix(), id)
 	return err
 }
 

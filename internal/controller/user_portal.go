@@ -126,11 +126,12 @@ type subInfo struct {
 	ExpiresAt  int64  `json:"expires_at"`
 	Active     bool   `json:"active"`
 	TTLSeconds int64  `json:"ttl_seconds"`
+	UAFilter   string `json:"ua_filter"`
 }
 
 func subInfoFor(u *model.User, now int64) subInfo {
 	if u.SubToken == "" {
-		return subInfo{TTLSeconds: model.SubscriptionTTL}
+		return subInfo{TTLSeconds: model.SubscriptionTTL, UAFilter: u.SubUAFilter}
 	}
 	return subInfo{
 		ClashPath:  "/api/sub/" + u.SubToken + "/clash",
@@ -139,6 +140,7 @@ func subInfoFor(u *model.User, now int64) subInfo {
 		ExpiresAt:  u.SubExpiresAt,
 		Active:     u.SubExpiresAt > now && u.Enabled && (u.ExpiresAt == 0 || now < u.ExpiresAt),
 		TTLSeconds: model.SubscriptionTTL,
+		UAFilter:   u.SubUAFilter,
 	}
 }
 
@@ -265,6 +267,32 @@ func (s *Server) handleUserSubRotate(w http.ResponseWriter, r *http.Request) {
 	u.SubToken = token
 	u.SubExpiresAt = expires
 	writeJSON(w, http.StatusOK, map[string]any{"subscription": subInfoFor(u, now)})
+}
+
+func (s *Server) handleUserSubSetUA(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	var req struct {
+		UAFilter string `json:"ua_filter"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	filter := normalizeUAFilter(req.UAFilter)
+	if len(filter) > 1024 {
+		writeErr(w, http.StatusBadRequest, "ua_filter too long (max 1024 characters)")
+		return
+	}
+	if len(splitUAFilter(filter)) > 20 {
+		writeErr(w, http.StatusBadRequest, "too many user-agent entries (max 20)")
+		return
+	}
+	if err := s.store.UpdateUserSubUAFilter(u.ID, filter); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	u.SubUAFilter = filter
+	writeJSON(w, http.StatusOK, map[string]any{"subscription": subInfoFor(u, time.Now().Unix())})
 }
 
 func (s *Server) handleUserGetTemplate(w http.ResponseWriter, r *http.Request) {

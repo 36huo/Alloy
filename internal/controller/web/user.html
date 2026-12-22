@@ -51,6 +51,8 @@ button,input{font:inherit;color:inherit}
 .badge.bad{background:var(--danger-soft);color:var(--danger)}
 .muted{color:var(--muted)} .small{font-size:12px} .mono{font-family:var(--mono);font-size:12px}
 .sub-url{background:#0f1d1a;color:#d7e6e2;padding:10px 12px;font-family:var(--mono);font-size:11px;word-break:break-all;border-radius:3px;margin:4px 0 10px}
+.ua-input{width:100%;border:1px solid var(--line);background:#fff;padding:8px 10px;border-radius:3px;outline:none;font-family:var(--mono);font-size:12px;margin-top:6px}
+.ua-input:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .countdown{font-family:var(--mono);font-weight:600;color:var(--accent-dark)}
 .countdown.expired{color:var(--danger)}
@@ -185,6 +187,18 @@ function subActive(){
   return s && s.active && s.expires_at * 1000 > Date.now();
 }
 
+function renderUABox(s){
+  return `
+    <div style="margin-top:16px">
+      <div class="small muted">订阅 User-Agent 白名单（多个用逗号或换行分隔，不区分大小写，按子串匹配；留空表示不限制）</div>
+      <input id="sub-ua" class="ua-input" value="${esc(s.ua_filter||'')}" placeholder="例如：clash-verge, v2rayN/, Surge/">
+      <div class="actions">
+        <button class="btn secondary small" id="save-ua">保存 UA 限制</button>
+      </div>
+      <p class="note">设置后，只有 User-Agent 包含上述任意关键词的客户端才能拉取订阅，否则返回 403。</p>
+    </div>`;
+}
+
 function renderSub(){
   const s = state.sub || {};
   const active = subActive();
@@ -211,7 +225,8 @@ function renderSub(){
         <button class="btn secondary small" id="copy-v2rayn">复制 v2rayN 地址</button>
         <button class="btn secondary small" id="renew-btn">续期 30 分钟</button>
         <button class="btn secondary small" id="rotate-btn">重新生成订阅地址</button>
-      </div>`;
+      </div>
+      ${renderUABox(s)}`;
   }
   return `
     <div class="row">
@@ -222,7 +237,8 @@ function renderSub(){
     <div class="actions">
       <button class="btn" id="renew-btn">激活 / 续期 30 分钟</button>
       <button class="btn secondary" id="rotate-btn">重新生成订阅地址</button>
-    </div>`;
+    </div>
+    ${renderUABox(s)}`;
 }
 
 function render(){
@@ -291,6 +307,14 @@ function bindSub(){
     try {
       await api('/api/user/subscription/rotate', {method:'POST'});
       toast('已生成新的订阅地址');
+      await load();
+    } catch(e){ toast(e.message, true); }
+  };
+  const saveUA = $('#save-ua');
+  if (saveUA) saveUA.onclick = async () => {
+    try {
+      await api('/api/user/subscription/ua', {method:'PUT', body: {ua_filter: $('#sub-ua').value}});
+      toast('UA 限制已保存');
       await load();
     } catch(e){ toast(e.message, true); }
   };

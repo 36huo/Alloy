@@ -370,6 +370,50 @@ func TestEndToEndDistributed(t *testing.T) {
 		}
 	}
 
+	// Subscription User-Agent whitelist: mismatch returns 403, match succeeds.
+	var uaResp struct {
+		Subscription struct {
+			UAFilter string `json:"ua_filter"`
+		} `json:"subscription"`
+	}
+	if code := uapi.do("PUT", "/api/user/subscription/ua", map[string]string{"ua_filter": "clash-verge, v2rayN/"}, &uaResp); code != 200 {
+		t.Fatalf("set ua filter: %d", code)
+	}
+	if uaResp.Subscription.UAFilter != "clash-verge\nv2rayN/" {
+		t.Fatalf("unexpected normalized ua filter: %q", uaResp.Subscription.UAFilter)
+	}
+	uaReq, _ := http.NewRequest("GET", ts.URL+subPath, nil)
+	uaReq.Header.Set("User-Agent", "curl/8.0")
+	uaRespHTTP, err := http.DefaultClient.Do(uaReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uaRespHTTP.Body.Close()
+	if uaRespHTTP.StatusCode != http.StatusForbidden {
+		t.Fatalf("disallowed UA should get 403, got %d", uaRespHTTP.StatusCode)
+	}
+	uaReq2, _ := http.NewRequest("GET", ts.URL+subPath, nil)
+	uaReq2.Header.Set("User-Agent", "Clash-Verge/v1.7.0")
+	uaRespHTTP2, err := http.DefaultClient.Do(uaReq2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uaRespHTTP2.Body.Close()
+	if uaRespHTTP2.StatusCode != http.StatusOK {
+		t.Fatalf("allowed UA should get 200, got %d", uaRespHTTP2.StatusCode)
+	}
+	if code := uapi.do("PUT", "/api/user/subscription/ua", map[string]string{"ua_filter": ""}, &uaResp); code != 200 || uaResp.Subscription.UAFilter != "" {
+		t.Fatalf("clear ua filter: %d %+v", code, uaResp)
+	}
+	resp, err = http.Get(ts.URL + subPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("cleared UA filter should allow default UA, got %d", resp.StatusCode)
+	}
+
 	// Custom templates: validation and per-user rendering.
 	var tplResp struct {
 		ClashTemplate        string `json:"clash_template"`
