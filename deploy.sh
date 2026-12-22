@@ -78,7 +78,9 @@ if [[ "$SKIP_BASE" -eq 0 ]]; then
     if ! curl -fsSL --retry 3 "$BASE_SCRIPT_URL" -o "$TMPDIR/ubuntu-install-base.sh" 2>/dev/null; then
       curl -fsSL --retry 3 "$REPO_RAW_BASE/deploy/ubuntu-install-base.sh" -o "$TMPDIR/ubuntu-install-base.sh"
     fi
-    bash "$TMPDIR/ubuntu-install-base.sh"
+    if ! bash "$TMPDIR/ubuntu-install-base.sh"; then
+      die "base stack installation failed"
+    fi
   else
     echo "[deploy] base stack already present, skipping"
   fi

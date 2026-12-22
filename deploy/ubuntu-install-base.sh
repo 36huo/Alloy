@@ -170,9 +170,9 @@ sleep 1
 echo "[6/6] Status:"
 systemctl --no-pager --lines=0 status haproxy xray shadowtls || true
 echo
-/usr/local/bin/xray version | head -n 1
+/usr/local/bin/xray version | sed -n '1p'
 /usr/local/bin/shadow-tls --version
-haproxy -v | head -n 1
+haproxy -v | sed -n '1p'
 echo
 echo "Listening ports:"
 ss -lntp | grep -E ':(443|10085|10444|10001|10443)\b' || true
