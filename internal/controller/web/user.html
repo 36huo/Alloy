@@ -190,12 +190,12 @@ function subActive(){
 function renderUABox(s){
   return `
     <div style="margin-top:16px">
-      <div class="small muted">订阅 User-Agent 白名单（多个用逗号或换行分隔，不区分大小写，按子串匹配；留空表示不限制）</div>
-      <input id="sub-ua" class="ua-input" value="${esc(s.ua_filter||'')}" placeholder="例如：clash-verge, v2rayN/, Surge/">
+      <div class="small muted">订阅 User-Agent 白名单（默认是 8 位数字验证码，不能为空且长度至少 8 位；可设置多个关键词，用逗号或换行分隔，不区分大小写，按子串匹配）</div>
+      <input id="sub-ua" class="ua-input" required value="${esc(s.ua_filter||'')}" placeholder="例如：clash-verge, v2rayN/, Surge/">
       <div class="actions">
         <button class="btn secondary small" id="save-ua">保存 UA 限制</button>
       </div>
-      <p class="note">设置后，只有 User-Agent 包含上述任意关键词的客户端才能拉取订阅，否则返回 403。</p>
+      <p class="note">设置后，只有 User-Agent 包含上述任意关键词的客户端才能拉取订阅，否则返回 403。默认 8 位数字验证码需要客户端 User-Agent 包含该数字（或改成你的客户端 UA 关键词）。</p>
     </div>`;
 }
 

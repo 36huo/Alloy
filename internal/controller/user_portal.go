@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -279,6 +280,14 @@ func (s *Server) handleUserSubSetUA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	filter := normalizeUAFilter(req.UAFilter)
+	if filter == "" {
+		writeErr(w, http.StatusBadRequest, "ua_filter cannot be empty")
+		return
+	}
+	if utf8.RuneCountInString(filter) < 8 {
+		writeErr(w, http.StatusBadRequest, "ua_filter must be at least 8 characters")
+		return
+	}
 	if len(filter) > 1024 {
 		writeErr(w, http.StatusBadRequest, "ua_filter too long (max 1024 characters)")
 		return

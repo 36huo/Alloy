@@ -252,6 +252,7 @@ func TestEndToEndDistributed(t *testing.T) {
 			V2raynPath string `json:"v2rayn_path"`
 			ExpiresAt  int64  `json:"expires_at"`
 			Active     bool   `json:"active"`
+			UAFilter   string `json:"ua_filter"`
 		} `json:"subscription"`
 	}
 	if code := uapi.do("GET", "/api/user/me", nil, &meResp); code != 200 {
@@ -259,6 +260,22 @@ func TestEndToEndDistributed(t *testing.T) {
 	}
 	if meResp.View.Username != "bob" || meResp.Subscription.Active {
 		t.Fatalf("unexpected initial me: %+v", meResp)
+	}
+	if len(meResp.Subscription.UAFilter) != 8 {
+		t.Fatalf("default UA filter should be 8 digits, got %q", meResp.Subscription.UAFilter)
+	}
+	for _, c := range meResp.Subscription.UAFilter {
+		if c < '0' || c > '9' {
+			t.Fatalf("default UA filter should be digits, got %q", meResp.Subscription.UAFilter)
+		}
+	}
+	var uaResp struct {
+		Subscription struct {
+			UAFilter string `json:"ua_filter"`
+		} `json:"subscription"`
+	}
+	if code := uapi.do("PUT", "/api/user/subscription/ua", map[string]string{"ua_filter": "Go-http-client"}, &uaResp); code != 200 || uaResp.Subscription.UAFilter != "Go-http-client" {
+		t.Fatalf("set test ua filter: %d %+v", code, uaResp)
 	}
 
 	// Renew generates a 30-minute subscription link.
@@ -371,11 +388,6 @@ func TestEndToEndDistributed(t *testing.T) {
 	}
 
 	// Subscription User-Agent whitelist: mismatch returns 403, match succeeds.
-	var uaResp struct {
-		Subscription struct {
-			UAFilter string `json:"ua_filter"`
-		} `json:"subscription"`
-	}
 	if code := uapi.do("PUT", "/api/user/subscription/ua", map[string]string{"ua_filter": "clash-verge, v2rayN/"}, &uaResp); code != 200 {
 		t.Fatalf("set ua filter: %d", code)
 	}
@@ -402,8 +414,14 @@ func TestEndToEndDistributed(t *testing.T) {
 	if uaRespHTTP2.StatusCode != http.StatusOK {
 		t.Fatalf("allowed UA should get 200, got %d", uaRespHTTP2.StatusCode)
 	}
-	if code := uapi.do("PUT", "/api/user/subscription/ua", map[string]string{"ua_filter": ""}, &uaResp); code != 200 || uaResp.Subscription.UAFilter != "" {
-		t.Fatalf("clear ua filter: %d %+v", code, uaResp)
+	if code := uapi.do("PUT", "/api/user/subscription/ua", map[string]string{"ua_filter": ""}, &uaResp); code != 400 {
+		t.Fatalf("empty ua filter should be rejected, got %d", code)
+	}
+	if code := uapi.do("PUT", "/api/user/subscription/ua", map[string]string{"ua_filter": "abc"}, &uaResp); code != 400 {
+		t.Fatalf("short ua filter should be rejected, got %d", code)
+	}
+	if code := uapi.do("PUT", "/api/user/subscription/ua", map[string]string{"ua_filter": "Go-http-client"}, &uaResp); code != 200 || uaResp.Subscription.UAFilter != "Go-http-client" {
+		t.Fatalf("restore test ua filter: %d %+v", code, uaResp)
 	}
 	resp, err = http.Get(ts.URL + subPath)
 	if err != nil {
@@ -411,7 +429,7 @@ func TestEndToEndDistributed(t *testing.T) {
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("cleared UA filter should allow default UA, got %d", resp.StatusCode)
+		t.Fatalf("restored UA filter should allow default test UA, got %d", resp.StatusCode)
 	}
 
 	// Custom templates: validation and per-user rendering.

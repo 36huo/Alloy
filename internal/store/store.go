@@ -1,6 +1,7 @@
 package store
 
 import (
+	crand "crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -53,6 +55,25 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 func (s *Store) DB() *sql.DB  { return s.db }
+
+func randomDigits(n int) string {
+	buf := make([]byte, n)
+	if _, err := crand.Read(buf); err != nil {
+		// Fallback that is still an n-digit string (should virtually never run).
+		v := time.Now().UnixNano()
+		out := make([]byte, n)
+		for i := range out {
+			out[n-1-i] = byte('0' + v%10)
+			v /= 10
+		}
+		return string(out)
+	}
+	out := make([]byte, n)
+	for i := range out {
+		out[i] = byte('0' + buf[i]%10)
+	}
+	return string(out)
+}
 
 func (s *Store) migrate() error {
 	stmts := []string{
@@ -213,6 +234,30 @@ func (s *Store) migrate() error {
 			if err := s.ensureColumn(table, c.name, c.def); err != nil {
 				return err
 			}
+		}
+	}
+	// Ensure every user has a non-empty default User-Agent code (8 digits).
+	rows, err := s.db.Query(`SELECT id FROM users WHERE sub_ua_filter=''`)
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, id := range ids {
+		if _, err := s.db.Exec(`UPDATE users SET sub_ua_filter=? WHERE id=?`, randomDigits(8), id); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -593,6 +638,9 @@ func scanUser(sc interface{ Scan(...any) error }) (*model.User, error) {
 }
 
 func (s *Store) CreateUser(u *model.User) (int64, error) {
+	if strings.TrimSpace(u.SubUAFilter) == "" {
+		u.SubUAFilter = randomDigits(8)
+	}
 	now := time.Now().Unix()
 	if u.CreatedAt == 0 {
 		u.CreatedAt = now
