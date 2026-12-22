@@ -59,7 +59,7 @@ func DefaultConfig() Config {
 		XrayAPI:           "127.0.0.1:10085",
 		ReconcileInterval: 5 * time.Second,
 		StatsInterval:     30 * time.Second,
-		SyncInterval:      10 * time.Second,
+		SyncInterval:      2 * time.Minute,
 		XrayConfigPath:    "/usr/local/etc/xray/config.json",
 		HaproxyConfigPath: "/etc/haproxy/haproxy.cfg",
 		ShadowTLSArgsPath: "/etc/alloy/shadowtls.args",

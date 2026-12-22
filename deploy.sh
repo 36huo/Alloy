@@ -268,7 +268,15 @@ if [[ -s /etc/alloy/agent.json && "$FORCE" -eq 0 ]]; then
   LISTEN_EFFECTIVE="$(python3 - /etc/alloy/agent.json <<'PY' 2>/dev/null || true
 import json, sys
 try:
-    cfg = json.load(open(sys.argv[1]))
+    path = sys.argv[1]
+    cfg = json.load(open(path))
+    # Migrate the old 10s default to the slower 2m peer-sync cadence without
+    # rotating tokens or other local settings.
+    if cfg.get("sync_interval") == "10s":
+        cfg["sync_interval"] = "2m"
+        with open(path, "w") as f:
+            json.dump(cfg, f, indent=2)
+            f.write("\n")
     print(cfg.get("listen", ""))
 except Exception:
     pass
@@ -343,7 +351,7 @@ cfg = {
     "xray_api": "127.0.0.1:10085",
     "reconcile_interval": "5s",
     "stats_interval": "30s",
-    "sync_interval": "10s",
+    "sync_interval": "2m",
     "manage_static": True,
     "xray_config_path": "/usr/local/etc/xray/config.json",
     "haproxy_config_path": "/etc/haproxy/haproxy.cfg",

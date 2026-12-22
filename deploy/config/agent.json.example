@@ -7,7 +7,7 @@
   "xray_api": "127.0.0.1:10085",
   "reconcile_interval": "5s",
   "stats_interval": "30s",
-  "sync_interval": "10s",
+  "sync_interval": "2m",
   "manage_static": true,
   "xray_config_path": "/usr/local/etc/xray/config.json",
   "haproxy_config_path": "/etc/haproxy/haproxy.cfg",

@@ -419,7 +419,7 @@ func (s *Server) handleNodeBundle(w http.ResponseWriter, r *http.Request) {
 			"xray_api":            "127.0.0.1:10085",
 			"reconcile_interval":  "5s",
 			"stats_interval":      "30s",
-			"sync_interval":       "10s",
+			"sync_interval":       "2m",
 			"manage_static":       true,
 			"xray_config_path":    configgen.XrayConfigPath,
 			"haproxy_config_path": configgen.HaproxyConfigPath,

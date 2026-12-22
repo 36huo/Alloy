@@ -16,7 +16,7 @@ func (s *Server) agentConfigForNode(node *model.Node) map[string]any {
 		"xray_api":            "127.0.0.1:10085",
 		"reconcile_interval":  "5s",
 		"stats_interval":      "30s",
-		"sync_interval":       "10s",
+		"sync_interval":       "2m",
 		"manage_static":       true,
 		"xray_config_path":    configgen.XrayConfigPath,
 		"haproxy_config_path": configgen.HaproxyConfigPath,

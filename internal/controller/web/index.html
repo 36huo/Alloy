@@ -492,7 +492,7 @@ function openSyncModal(node, nodes){
     ? '<p class="small muted" style="margin-top:0">还没有收到节点的账本摘要，请稍后刷新。</p>'
     : converged
       ? `<p class="small" style="margin-top:0"><span class="badge ok">账本与配置已收敛</span>${offline.length ? ` <span class="muted">离线节点：${esc(offline.join('、'))}</span>` : ''}</p>`
-      : `<p class="small" style="margin-top:0"><span class="badge warn">同步中 / 尚未完全收敛</span> <span class="muted">账本摘要不同或节点配置版本不一致；节点每 10s 同步一次，稍后刷新。</span>${offline.length ? ` <span class="muted">离线节点：${esc(offline.join('、'))}</span>` : ''}</p>`;
+      : `<p class="small" style="margin-top:0"><span class="badge warn">同步中 / 尚未完全收敛</span> <span class="muted">账本摘要不同或节点配置版本不一致；节点每 2 分钟同步一次，稍后刷新。</span>${offline.length ? ` <span class="muted">离线节点：${esc(offline.join('、'))}</span>` : ''}</p>`;
   openModal(`${node.name} 节点间同步状态`, `
     ${banner}
     <div class="section-head"><h2>集群账本 / 配置对比</h2></div>
@@ -500,7 +500,7 @@ function openSyncModal(node, nodes){
       <table><thead><tr><th>节点</th><th>状态</th><th>配置版本</th><th>账本条目</th><th>账本摘要</th><th>Epoch</th></tr></thead><tbody>${nodeRows}</tbody></table>
     </div>
     <div class="section-head"><h2>${esc(node.name)} 与各节点的最近同步</h2></div>
-    ${peers.length ? `<div class="panel table-wrap"><table><thead><tr><th>对端节点</th><th>结果</th><th>最后成功</th><th>最后尝试</th><th>对端配置版本</th><th>对端账本条目</th><th>对端摘要</th><th>错误</th></tr></thead><tbody>${peerRows}</tbody></table></div>` : '<p class="small muted">尚未发生同步或当前没有其他节点。Agent 默认每 10s 同步一次，启动后稍等再刷新。</p>'}
+    ${peers.length ? `<div class="panel table-wrap"><table><thead><tr><th>对端节点</th><th>结果</th><th>最后成功</th><th>最后尝试</th><th>对端配置版本</th><th>对端账本条目</th><th>对端摘要</th><th>错误</th></tr></thead><tbody>${peerRows}</tbody></table></div>` : '<p class="small muted">尚未发生同步或当前没有其他节点。Agent 默认每 2 分钟同步一次，启动后稍等再刷新。</p>'}
     <p class="small muted" style="margin-bottom:0">本节点账本条目：<span class="mono">${st.ledger_entries ?? 0}</span>，本节点摘要：<span class="mono" title="${esc(st.ledger_digest || '')}">${esc(shortDigest(st.ledger_digest))}</span>。账本摘要一致表示各节点的合并账本快照已收敛。</p>`,
     `<button class="btn secondary" id="sync-refresh">刷新</button><button class="btn secondary" onclick="closeModal()">关闭</button>`, true);
   $('#sync-refresh').onclick = async () => {
