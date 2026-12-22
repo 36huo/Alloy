@@ -54,29 +54,19 @@ func (s *Server) setSubHeaders(w http.ResponseWriter, u *model.User, filename st
 	}
 }
 
-func (s *Server) usableNodes(now time.Time) ([]model.Node, error) {
+// usableNodes returns all enabled nodes for subscriptions. Offline, drained
+// and manual-drain nodes are intentionally included so clients keep seeing the
+// full node list and can pick working nodes by latency testing themselves.
+func (s *Server) usableNodes(_ time.Time) ([]model.Node, error) {
 	nodes, err := s.store.ListNodes()
 	if err != nil {
 		return nil, err
 	}
-	statuses, err := s.store.ListNodeStatuses()
-	if err != nil {
-		return nil, err
-	}
-	var out []model.Node
+	out := make([]model.Node, 0, len(nodes))
 	for _, n := range nodes {
-		if !n.Enabled || n.ManualDrain {
-			continue
+		if n.Enabled {
+			out = append(out, n)
 		}
-		if st, ok := statuses[n.ID]; ok {
-			if st.Drained {
-				continue
-			}
-			if st.LastSeen > 0 && now.Unix()-st.LastSeen > 60 {
-				continue
-			}
-		}
-		out = append(out, n)
 	}
 	return out, nil
 }
