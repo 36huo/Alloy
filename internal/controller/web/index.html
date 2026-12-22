@@ -332,7 +332,7 @@ function nodeFormHTML(n={}){
     <div class="field"><span class="hint" style="margin-top:22px">未命中任何 SNI 规则的连接会被 HAProxy 直接关闭</span></div>
   </div>
   <div class="grid2">
-    <div class="field"><label>节点管理 API 地址</label><input name="api_url" value="${esc(n.api_url||'')}" placeholder="http://IP:8848（留空默认 http://公网地址:8848）"></div>
+    <div class="field"><label>节点管理 API 地址</label><input name="api_url" value="${esc(n.api_url||'')}" placeholder="https://45.x.x.x.nip.io（按 deploy.sh 输出填写；留空默认 http://公网地址:8848）"></div>
     <div class="field"><label>节点 API Token</label><input name="api_token" value="" placeholder="${n.id?'留空保持不变':'留空自动生成；等待模式请填节点安装时打印的 api_token'}"><span class="hint">Controller 调用节点 Agent API 的 Bearer 凭据，每节点独立</span></div>
   </div>
   <div class="grid2">

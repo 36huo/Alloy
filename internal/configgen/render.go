@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -18,7 +19,27 @@ const (
 	XrayConfigPath    = "/usr/local/etc/xray/config.json"
 	HaproxyConfigPath = "/etc/haproxy/haproxy.cfg"
 	ShadowTLSArgsPath = "/etc/alloy/shadowtls.args"
+	ControlTLSBackend = "127.0.0.1:8443"
 )
+
+// ControlSNIForAPIURL returns the hostname that HAProxy must route to Caddy's
+// local TLS listener. It only applies to HTTPS controller API URLs with a DNS
+// name (IP-only URLs cannot be matched via SNI).
+func ControlSNIForAPIURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" || net.ParseIP(host) != nil {
+		return ""
+	}
+	return host
+}
 
 var (
 	sniRe      = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$`)
@@ -61,6 +82,16 @@ func ValidateNode(n *model.Node) error {
 	seenSNI := map[string]bool{
 		strings.ToLower(n.RealitySNI):   true,
 		strings.ToLower(n.ShadowTLSSNI): true,
+	}
+	controlSNI := ControlSNIForAPIURL(n.APIURL)
+	if controlSNI != "" {
+		if !sniRe.MatchString(controlSNI) {
+			return fmt.Errorf("api_url host %q is not a valid control domain", controlSNI)
+		}
+		if seenSNI[controlSNI] {
+			return fmt.Errorf("api_url host %q conflicts with reality/shadowtls SNI", controlSNI)
+		}
+		seenSNI[controlSNI] = true
 	}
 	for i, r := range n.ExtraSNIRoutes {
 		sni := strings.TrimSpace(r.SNI)
@@ -390,7 +421,11 @@ func RenderHaproxy(n *model.Node) ([]byte, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "global\n    maxconn 4096\n\n")
 	fmt.Fprintf(&b, "defaults\n    mode tcp\n    timeout connect 5s\n    timeout client 60s\n    timeout server 60s\n    timeout tunnel 1h\n\n")
+	controlSNI := ControlSNIForAPIURL(n.APIURL)
 	fmt.Fprintf(&b, "frontend alloy_in\n    bind *:%d\n    mode tcp\n    tcp-request inspect-delay 5s\n    tcp-request content accept if { req_ssl_hello_type 1 }\n", n.PublicPort)
+	if controlSNI != "" {
+		fmt.Fprintf(&b, "    use_backend alloy_control if { req_ssl_sni -i %s }\n", controlSNI)
+	}
 	fmt.Fprintf(&b, "    use_backend alloy_reality if { req_ssl_sni -i %s }\n", n.RealitySNI)
 	fmt.Fprintf(&b, "    use_backend alloy_shadowtls if { req_ssl_sni -i %s }\n", n.ShadowTLSSNI)
 	for i, r := range n.ExtraSNIRoutes {
@@ -399,6 +434,9 @@ func RenderHaproxy(n *model.Node) ([]byte, error) {
 	b.WriteString("\n")
 	fmt.Fprintf(&b, "backend alloy_reality\n    mode tcp\n    server xray 127.0.0.1:%d\n\n", n.XrayRealityPort)
 	fmt.Fprintf(&b, "backend alloy_shadowtls\n    mode tcp\n    server shadowtls 127.0.0.1:%d\n\n", n.ShadowTLSPort)
+	if controlSNI != "" {
+		fmt.Fprintf(&b, "backend alloy_control\n    mode tcp\n    server caddy %s\n\n", ControlTLSBackend)
+	}
 	for i, r := range n.ExtraSNIRoutes {
 		fmt.Fprintf(&b, "backend alloy_sni_%d\n    mode tcp\n    server target %s\n", i, strings.TrimSpace(r.Target))
 		if i < len(n.ExtraSNIRoutes)-1 {

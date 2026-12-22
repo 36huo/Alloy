@@ -143,6 +143,43 @@ func TestRenderHaproxyExtraSNI(t *testing.T) {
 	}
 }
 
+func TestRenderHaproxyControlSNI(t *testing.T) {
+	n := testNode()
+	n.APIURL = "https://203.0.113.10.nip.io"
+	h, err := RenderHaproxy(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	txt := string(h)
+	if !strings.Contains(txt, "use_backend alloy_control if { req_ssl_sni -i 203.0.113.10.nip.io }") ||
+		!strings.Contains(txt, "backend alloy_control\n    mode tcp\n    server caddy 127.0.0.1:8443") {
+		t.Fatalf("control sni route missing:\n%s", txt)
+	}
+	if ControlSNIForAPIURL("http://203.0.113.10:8848") != "" {
+		t.Fatal("http API URL must not produce a control SNI route")
+	}
+	if ControlSNIForAPIURL("https://203.0.113.10") != "" {
+		t.Fatal("IP-only API URL must not produce a control SNI route")
+	}
+	// Control domain must not collide with data-plane SNI routes.
+	n = testNode()
+	n.APIURL = "https://www.microsoft.com"
+	if err := ValidateNode(n); err == nil {
+		t.Fatal("expected control/reality sni conflict")
+	}
+	n = testNode()
+	n.APIURL = "https://www.cloudflare.com"
+	if err := ValidateNode(n); err == nil {
+		t.Fatal("expected control/shadowtls sni conflict")
+	}
+	n = testNode()
+	n.APIURL = "https://extra.example.com"
+	n.ExtraSNIRoutes = []model.SNIRoute{{SNI: "EXTRA.EXAMPLE.COM", Target: "127.0.0.1:8443"}}
+	if err := ValidateNode(n); err == nil {
+		t.Fatal("expected control/extra sni conflict")
+	}
+}
+
 func TestRenderXrayCustomRules(t *testing.T) {
 	n := testNode()
 	n.XrayCustomRules = []map[string]any{

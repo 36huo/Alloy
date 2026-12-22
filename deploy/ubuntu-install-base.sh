@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Install base data-plane packages for Alloy on Ubuntu (amd64/arm64):
-#   haproxy, xray, shadow-tls, systemd units, placeholder configs.
+#   haproxy, xray, shadow-tls, caddy, systemd units, placeholder configs.
 # Does not install alloy-agent / controller.
 #
 # Usage: sudo bash ubuntu-install-base.sh
 # Optional env overrides:
 #   XRAY_VERSION=v26.11.9
 #   SHADOWTLS_VERSION=v0.2.25
+#   CADDY_VERSION=v2.11.9
 #   XRAY_URL=...        # full zip URL override
 #   SHADOWTLS_URL=...   # full binary URL override
+#   CADDY_URL=...       # full tarball URL override
+#   ALLOY_CONTROL_DOMAIN=45.x.x.x.nip.io  # pre-seed HAProxy SNI route to Caddy
 set -euo pipefail
 
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -20,15 +23,25 @@ export DEBIAN_FRONTEND=noninteractive
 
 XRAY_VERSION="${XRAY_VERSION:-v26.11.9}"
 SHADOWTLS_VERSION="${SHADOWTLS_VERSION:-v0.2.25}"
+CADDY_VERSION="${CADDY_VERSION:-v2.11.9}"
+CADDY_NUM="${CADDY_VERSION#v}"
+ALLOY_CONTROL_DOMAIN="${ALLOY_CONTROL_DOMAIN:-}"
+
+if [[ -n "$ALLOY_CONTROL_DOMAIN" ]] && [[ ! "$ALLOY_CONTROL_DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]]; then
+  echo "Invalid ALLOY_CONTROL_DOMAIN: $ALLOY_CONTROL_DOMAIN" >&2
+  exit 1
+fi
 
 case "$(uname -m)" in
   x86_64|amd64)
     XRAY_ASSET="Xray-linux-64.zip"
     ST_ASSET="shadow-tls-x86_64-unknown-linux-musl"
+    CADDY_ASSET="caddy_${CADDY_NUM}_linux_amd64.tar.gz"
     ;;
   aarch64|arm64)
     XRAY_ASSET="Xray-linux-arm64-v8a.zip"
     ST_ASSET="shadow-tls-aarch64-unknown-linux-musl"
+    CADDY_ASSET="caddy_${CADDY_NUM}_linux_arm64.tar.gz"
     ;;
   *)
     echo "Unsupported architecture: $(uname -m)" >&2
@@ -38,14 +51,15 @@ esac
 
 XRAY_URL="${XRAY_URL:-https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/${XRAY_ASSET}}"
 SHADOWTLS_URL="${SHADOWTLS_URL:-https://github.com/ihciah/shadow-tls/releases/download/${SHADOWTLS_VERSION}/${ST_ASSET}}"
+CADDY_URL="${CADDY_URL:-https://github.com/caddyserver/caddy/releases/download/${CADDY_VERSION}/${CADDY_ASSET}}"
 
-echo "[1/6] Installing base packages (haproxy, curl, unzip, ca-certificates)..."
+echo "[1/7] Installing base packages (haproxy, curl, unzip, ca-certificates)..."
 apt-get update
 apt-get install -y --no-install-recommends \
   -o Dpkg::Options::="--force-confold" \
   haproxy curl unzip ca-certificates
 
-echo "[2/6] Installing Xray ${XRAY_VERSION} from ${XRAY_URL} ..."
+echo "[2/7] Installing Xray ${XRAY_VERSION} from ${XRAY_URL} ..."
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 curl -fL --retry 3 --retry-delay 2 -o "$tmpdir/xray.zip" "$XRAY_URL"
@@ -58,12 +72,19 @@ for f in geoip.dat geosite.dat; do
   fi
 done
 
-echo "[3/6] Installing shadow-tls ${SHADOWTLS_VERSION} from ${SHADOWTLS_URL} ..."
+echo "[3/7] Installing shadow-tls ${SHADOWTLS_VERSION} from ${SHADOWTLS_URL} ..."
 curl -fL --retry 3 --retry-delay 2 -o "$tmpdir/shadow-tls" "$SHADOWTLS_URL"
 install -m 0755 "$tmpdir/shadow-tls" /usr/local/bin/shadow-tls
 
-echo "[4/6] Creating directories, wrapper, unit files and placeholder configs..."
-install -d -m 0755 /etc/alloy /usr/local/etc/xray
+echo "[4/7] Installing Caddy ${CADDY_VERSION} from ${CADDY_URL} ..."
+curl -fL --retry 3 --retry-delay 2 -o "$tmpdir/caddy.tar.gz" "$CADDY_URL"
+mkdir -p "$tmpdir/caddy"
+tar -xzf "$tmpdir/caddy.tar.gz" -C "$tmpdir/caddy" caddy
+install -m 0755 "$tmpdir/caddy/caddy" /usr/local/bin/caddy
+
+echo "[5/7] Creating directories, wrapper, unit files and placeholder configs..."
+install -d -m 0755 /etc/alloy /usr/local/etc/xray /etc/caddy
+install -d -m 0700 /var/lib/caddy /var/lib/caddy/data /var/lib/caddy/config
 
 cat > /usr/local/bin/alloy-shadowtls-run <<'RUNNER'
 #!/bin/sh
@@ -121,6 +142,72 @@ STARGS
   chmod 0600 /etc/alloy/shadowtls.args
 fi
 
+if [[ ! -s /etc/caddy/Caddyfile ]]; then
+  cat > /etc/caddy/Caddyfile <<'CADDYFILE'
+{
+    auto_https off
+}
+
+http://127.0.0.1:8443 {
+    respond "alloy-caddy-placeholder"
+}
+CADDYFILE
+fi
+
+# Ubuntu's default haproxy.cfg binds :80 and :443 with its own backend. Replace
+# it with an Alloy placeholder that only binds :443 and, when a control domain is
+# provided, routes that SNI to Caddy so the controller can reach the agent over
+# HTTPS before the first real config push. Keep an already Alloy-managed config.
+if [[ ! -f /etc/haproxy/haproxy.cfg ]] || ! grep -q '^frontend alloy_in' /etc/haproxy/haproxy.cfg; then
+  {
+    cat <<'HACFG'
+global
+    maxconn 4096
+
+defaults
+    mode tcp
+    timeout connect 5s
+    timeout client 60s
+    timeout server 60s
+    timeout tunnel 1h
+
+frontend alloy_in
+    bind *:443
+    mode tcp
+    tcp-request inspect-delay 5s
+    tcp-request content accept if { req_ssl_hello_type 1 }
+HACFG
+    if [[ -n "$ALLOY_CONTROL_DOMAIN" ]]; then
+      printf '    use_backend alloy_control if { req_ssl_sni -i %s }\n\n' "$ALLOY_CONTROL_DOMAIN"
+      cat <<'HACFG'
+backend alloy_control
+    mode tcp
+    server caddy 127.0.0.1:8443
+HACFG
+    fi
+  } > /etc/haproxy/haproxy.cfg
+fi
+
+cat > /etc/systemd/system/caddy.service <<'CADDYSVC'
+[Unit]
+Description=Caddy (Alloy control-plane TLS)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+Environment=XDG_DATA_HOME=/var/lib/caddy/data
+Environment=XDG_CONFIG_HOME=/var/lib/caddy/config
+Environment=GOMEMLIMIT=64MiB
+Restart=always
+RestartSec=5
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
+CADDYSVC
+
 cat > /etc/systemd/system/xray.service <<'XRAYSVC'
 [Unit]
 Description=Xray Service
@@ -160,22 +247,26 @@ STSVC
 # Verify the placeholder config before starting.
 /usr/local/bin/xray run -test -c /usr/local/etc/xray/config.json >/dev/null
 
-echo "[5/6] Enabling and starting services..."
+echo "[6/7] Enabling and starting services..."
 systemctl daemon-reload
-systemctl enable --now haproxy
-systemctl enable --now xray
-systemctl enable --now shadowtls
+systemctl enable xray shadowtls caddy haproxy >/dev/null
+systemctl enable --now xray shadowtls
+# haproxy may already be running with Ubuntu's default config; restart so the
+# placeholder/control-route config takes effect.
+systemctl restart haproxy
+systemctl restart caddy
 sleep 1
 
-echo "[6/6] Status:"
-systemctl --no-pager --lines=0 status haproxy xray shadowtls || true
+echo "[7/7] Status:"
+systemctl --no-pager --lines=0 status haproxy xray shadowtls caddy || true
 echo
 /usr/local/bin/xray version | sed -n '1p'
 /usr/local/bin/shadow-tls --version
+/usr/local/bin/caddy version | sed -n '1p'
 haproxy -v | sed -n '1p'
 echo
 echo "Listening ports:"
-ss -lntp | grep -E ':(443|10085|10444|10001|10443)\b' || true
+ss -lntp | grep -E ':(443|8443|10085|10444|10001|10443)\b' || true
 echo
 echo "Base installation complete."
 echo "Next: install alloy-agent and let the controller push real configs."

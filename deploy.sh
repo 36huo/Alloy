@@ -1,21 +1,30 @@
 #!/usr/bin/env bash
 # Alloy 新 VPS 一句话部署脚本（Ubuntu / root）。
 # 只需要提供 cluster_secret：
-#   - 自动安装 haproxy / Xray / shadow-tls / alloy-agent；
+#   - 自动安装 haproxy / Xray / shadow-tls / Caddy / alloy-agent；
+#   - 自动检测公网 IPv4，使用 <ip>.nip.io 作为管理域名；
+#   - Caddy 在 127.0.0.1:8443 终止 TLS，HAProxy 按该域名的 SNI 转发到 Caddy；
+#   - alloy-agent 只监听 127.0.0.1:8848（HTTPS 模式）；
 #   - 在节点本地生成该 VPS 专属 api_token；
-#   - 写入 /etc/alloy/agent.json 并启动 Agent 等待 Controller 连接；
-#   - 之后在 Controller 面板添加节点（填公网地址、SNI 等），Controller 会主动连接并下发全部配置。
+#   - 输出面板添加节点所需的 API URL 和 api_token。
 #
 # 示例：
 #   curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
 #     sudo ALLOY_CLUSTER_SECRET=<cluster_secret> bash -s --
+#
+# 局域网 / 无公网入口测试节点可加 --no-tls，回退为 HTTP 直连 0.0.0.0:8848。
 set -euo pipefail
 
 REPO_RAW_BASE="${ALLOY_RAW_BASE:-https://raw.githubusercontent.com/36huo/Alloy/main}"
 RELEASE_BASE="${ALLOY_RELEASE_BASE:-https://github.com/36huo/Alloy/releases/latest/download}"
 
 CLUSTER_SECRET="${ALLOY_CLUSTER_SECRET:-}"
-LISTEN="0.0.0.0:8848"
+PUBLIC_IP="${ALLOY_PUBLIC_IP:-}"
+CONTROL_DOMAIN="${ALLOY_CONTROL_DOMAIN:-}"
+ACME_EMAIL="${ALLOY_ACME_EMAIL:-}"
+LISTEN=""
+LISTEN_SET=0
+USE_TLS=1
 AGENT_URL=""
 BASE_SCRIPT_URL=""
 SKIP_BASE=0
@@ -27,7 +36,14 @@ Alloy node deploy (wait mode)
 
 Options / environment:
   --cluster-secret SECRET   Cluster secret (or ALLOY_CLUSTER_SECRET), required
-  --listen ADDR             Agent API listen address (default: 0.0.0.0:8848)
+  --control-domain DOMAIN   Control-plane TLS domain (or ALLOY_CONTROL_DOMAIN);
+                            default: <public-ip>.nip.io
+  --public-ip IP            Public IPv4 override for <public-ip>.nip.io
+                            (or ALLOY_PUBLIC_IP)
+  --acme-email EMAIL        ACME account email (or ALLOY_ACME_EMAIL)
+  --listen ADDR             Agent API listen address
+                            (default: 127.0.0.1:8848 with HTTPS, 0.0.0.0:8848 with --no-tls)
+  --no-tls                  Disable Caddy/HTTPS and use plain HTTP + listen directly
   --agent-url URL           Override alloy-agent download URL
   --base-script-url URL     Override ubuntu-install-base.sh URL
   --skip-base               Skip base stack install
@@ -37,15 +53,139 @@ Options / environment:
 Examples:
   ALLOY_CLUSTER_SECRET=xxxx sudo -E bash deploy.sh
   sudo bash deploy.sh --cluster-secret xxxx
+  sudo bash deploy.sh --cluster-secret xxxx --no-tls   # LAN/test node
 USAGE
 }
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
+valid_ipv4() {
+  [[ "$1" =~ ^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$ ]]
+}
+
+detect_public_ip() {
+  local url ip
+  for url in \
+    https://api.ipify.org \
+    https://ifconfig.me/ip \
+    https://ipinfo.io/ip \
+    https://ip.sb; do
+    ip="$(curl -4 -fsS --max-time 5 "$url" 2>/dev/null | tr -d '[:space:]' || true)"
+    if valid_ipv4 "$ip"; then
+      echo "$ip"
+      return 0
+    fi
+  done
+  return 1
+}
+
+ensure_haproxy_control_route() {
+  local path="$1" domain="$2"
+  python3 - "$path" "$domain" <<'PY'
+import re
+import sys
+
+path, domain = sys.argv[1], sys.argv[2]
+try:
+    text = open(path).read()
+except FileNotFoundError:
+    text = ""
+
+lines = text.splitlines()
+has_frontend = any(not l.startswith((" ", "\t")) and l.strip().startswith("frontend alloy_in") for l in lines)
+if not has_frontend:
+    content = f"""global
+    maxconn 4096
+
+defaults
+    mode tcp
+    timeout connect 5s
+    timeout client 60s
+    timeout server 60s
+    timeout tunnel 1h
+
+frontend alloy_in
+    bind *:443
+    mode tcp
+    tcp-request inspect-delay 5s
+    tcp-request content accept if {{ req_ssl_hello_type 1 }}
+    use_backend alloy_control if {{ req_ssl_sni -i {domain} }}
+
+backend alloy_control
+    mode tcp
+    server caddy 127.0.0.1:8443
+"""
+    open(path, "w").write(content)
+    sys.exit(0)
+
+# Remove an existing control route line and backend alloy_control block.
+out = []
+i = 0
+while i < len(lines):
+    l = lines[i]
+    if l.strip().startswith("use_backend alloy_control "):
+        i += 1
+        continue
+    if re.match(r"^\s*backend\s+alloy_control\s*$", l):
+        i += 1
+        while i < len(lines):
+            nl = lines[i]
+            if nl.strip() == "":
+                j = i + 1
+                while j < len(lines) and lines[j].strip() == "":
+                    j += 1
+                if j >= len(lines) or not lines[j].startswith((" ", "\t")):
+                    i = j
+                    break
+                i += 1
+                continue
+            if nl.startswith((" ", "\t")):
+                i += 1
+                continue
+            break
+        continue
+    out.append(l)
+    i += 1
+lines = out
+while lines and lines[-1].strip() == "":
+    lines.pop()
+
+start = None
+for idx, l in enumerate(lines):
+    if not l.startswith((" ", "\t")) and l.strip().startswith("frontend alloy_in"):
+        start = idx
+        break
+if start is None:
+    raise SystemExit("frontend alloy_in not found in haproxy config")
+end = len(lines)
+for idx in range(start + 1, len(lines)):
+    if lines[idx] and not lines[idx].startswith((" ", "\t")):
+        end = idx
+        break
+use_indices = [idx for idx in range(start + 1, end) if lines[idx].strip().startswith("use_backend ")]
+if use_indices:
+    ins = use_indices[-1] + 1
+else:
+    ins = end
+    while ins > start + 1 and lines[ins - 1].strip() == "":
+        ins -= 1
+lines.insert(ins, f"    use_backend alloy_control if {{ req_ssl_sni -i {domain} }}")
+lines.append("")
+lines.append("backend alloy_control")
+lines.append("    mode tcp")
+lines.append("    server caddy 127.0.0.1:8443")
+open(path, "w").write("\n".join(lines) + "\n")
+PY
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --cluster-secret) CLUSTER_SECRET="${2:-}"; shift 2 ;;
-    --listen) LISTEN="${2:-}"; shift 2 ;;
+    --control-domain) CONTROL_DOMAIN="${2:-}"; shift 2 ;;
+    --public-ip) PUBLIC_IP="${2:-}"; shift 2 ;;
+    --acme-email) ACME_EMAIL="${2:-}"; shift 2 ;;
+    --listen) LISTEN="${2:-}"; LISTEN_SET=1; shift 2 ;;
+    --no-tls) USE_TLS=0; shift ;;
     --agent-url) AGENT_URL="${2:-}"; shift 2 ;;
     --base-script-url) BASE_SCRIPT_URL="${2:-}"; shift 2 ;;
     --skip-base) SKIP_BASE=1; shift ;;
@@ -67,23 +207,110 @@ if ! command -v curl >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; th
   apt-get install -y --no-install-recommends curl python3 ca-certificates
 fi
 
+if [[ "$USE_TLS" -eq 1 ]]; then
+  if [[ -z "$CONTROL_DOMAIN" ]]; then
+    if [[ -z "$PUBLIC_IP" ]]; then
+      PUBLIC_IP="$(detect_public_ip || true)"
+      [[ -n "$PUBLIC_IP" ]] || die "could not detect public IPv4; use --public-ip/--control-domain, or --no-tls for LAN testing"
+    fi
+    valid_ipv4 "$PUBLIC_IP" || die "invalid public IPv4: $PUBLIC_IP"
+    CONTROL_DOMAIN="${PUBLIC_IP}.nip.io"
+  fi
+  CONTROL_DOMAIN="$(printf '%s' "$CONTROL_DOMAIN" | tr '[:upper:]' '[:lower:]' | sed 's/\.$//')"
+  if [[ ! "$CONTROL_DOMAIN" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]]; then
+    die "invalid control domain: $CONTROL_DOMAIN"
+  fi
+  if [[ "$LISTEN_SET" -eq 0 ]]; then
+    LISTEN="127.0.0.1:8848"
+  fi
+else
+  if [[ "$LISTEN_SET" -eq 0 ]]; then
+    LISTEN="0.0.0.0:8848"
+  fi
+fi
+if [[ ! "$LISTEN" =~ :([0-9]+)$ ]]; then
+  die "listen must be ADDR:PORT, got: $LISTEN"
+fi
+LISTEN_PORT="${BASH_REMATCH[1]}"
+if (( LISTEN_PORT < 1 || LISTEN_PORT > 65535 )); then
+  die "invalid listen port: $LISTEN_PORT"
+fi
+
 if [[ "$SKIP_BASE" -eq 0 ]]; then
   if ! command -v xray >/dev/null 2>&1 || ! command -v shadow-tls >/dev/null 2>&1 || \
-     ! command -v haproxy >/dev/null 2>&1 || [[ ! -f /etc/systemd/system/xray.service ]] || \
-     [[ ! -f /etc/systemd/system/shadowtls.service ]]; then
-    echo "[deploy] installing base stack (haproxy / xray / shadow-tls)..."
+     ! command -v haproxy >/dev/null 2>&1 || ! command -v caddy >/dev/null 2>&1 || \
+     [[ ! -f /etc/systemd/system/xray.service ]] || \
+     [[ ! -f /etc/systemd/system/shadowtls.service ]] || \
+     [[ ! -f /etc/systemd/system/caddy.service ]]; then
+    echo "[deploy] installing base stack (haproxy / xray / shadow-tls / caddy)..."
     if [[ -z "$BASE_SCRIPT_URL" ]]; then
       BASE_SCRIPT_URL="$RELEASE_BASE/ubuntu-install-base.sh"
     fi
     if ! curl -fsSL --retry 3 "$BASE_SCRIPT_URL" -o "$TMPDIR/ubuntu-install-base.sh" 2>/dev/null; then
       curl -fsSL --retry 3 "$REPO_RAW_BASE/deploy/ubuntu-install-base.sh" -o "$TMPDIR/ubuntu-install-base.sh"
     fi
-    if ! bash "$TMPDIR/ubuntu-install-base.sh"; then
+    BASE_DOMAIN=""
+    if [[ "$USE_TLS" -eq 1 ]]; then BASE_DOMAIN="$CONTROL_DOMAIN"; fi
+    if ! ALLOY_CONTROL_DOMAIN="$BASE_DOMAIN" bash "$TMPDIR/ubuntu-install-base.sh"; then
       die "base stack installation failed"
     fi
   else
     echo "[deploy] base stack already present, skipping"
   fi
+fi
+
+install -d -m 0755 /etc/alloy /var/lib/alloy
+
+KEEP_AGENT_CFG=0
+LISTEN_EFFECTIVE="$LISTEN"
+if [[ -s /etc/alloy/agent.json && "$FORCE" -eq 0 ]]; then
+  KEEP_AGENT_CFG=1
+  LISTEN_EFFECTIVE="$(python3 - /etc/alloy/agent.json <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    cfg = json.load(open(sys.argv[1]))
+    print(cfg.get("listen", ""))
+except Exception:
+    pass
+PY
+)"
+  if [[ -z "$LISTEN_EFFECTIVE" ]]; then
+    LISTEN_EFFECTIVE="$LISTEN"
+  fi
+fi
+AGENT_PORT="${LISTEN_EFFECTIVE##*:}"
+if [[ ! "$AGENT_PORT" =~ ^[0-9]+$ ]]; then
+  die "could not determine agent listen port from $LISTEN_EFFECTIVE"
+fi
+
+if [[ "$USE_TLS" -eq 1 ]]; then
+  echo "[deploy] configuring control endpoint https://${CONTROL_DOMAIN} -> 127.0.0.1:${AGENT_PORT} ..."
+  install -d -m 0755 /etc/caddy
+  install -d -m 0700 /var/lib/caddy /var/lib/caddy/data /var/lib/caddy/config
+  ensure_haproxy_control_route /etc/haproxy/haproxy.cfg "$CONTROL_DOMAIN"
+  {
+    echo "{"
+    if [[ -n "$ACME_EMAIL" ]]; then
+      echo "    email ${ACME_EMAIL}"
+    fi
+    echo "    https_port 8443"
+    echo "    auto_https disable_redirects"
+    echo "}"
+    echo
+    echo "${CONTROL_DOMAIN} {"
+    echo "    bind 127.0.0.1"
+    echo "    reverse_proxy 127.0.0.1:${AGENT_PORT}"
+    echo "}"
+  } > /etc/caddy/Caddyfile
+  chmod 0644 /etc/caddy/Caddyfile
+  if ! /usr/local/bin/caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null; then
+    die "Caddyfile validation failed"
+  fi
+  systemctl enable caddy >/dev/null 2>&1 || true
+  if ! systemctl reload haproxy >/dev/null 2>&1; then
+    systemctl restart haproxy
+  fi
+  systemctl restart caddy
 fi
 
 case "$(uname -m)" in
@@ -97,9 +324,8 @@ fi
 echo "[deploy] downloading alloy-agent from $AGENT_URL ..."
 curl -fsSL --retry 3 "$AGENT_URL" -o "$TMPDIR/alloy-agent"
 install -m 0755 "$TMPDIR/alloy-agent" /usr/local/bin/alloy-agent
-install -d -m 0755 /etc/alloy /var/lib/alloy
 
-if [[ -s /etc/alloy/agent.json && "$FORCE" -eq 0 ]]; then
+if [[ "$KEEP_AGENT_CFG" -eq 1 ]]; then
   echo "[deploy] /etc/alloy/agent.json exists, keeping existing config (use --force to regenerate)"
 else
   API_TOKEN="$(python3 - <<'PY'
@@ -158,8 +384,48 @@ systemctl enable alloy-agent >/dev/null
 systemctl restart alloy-agent
 sleep 2
 systemctl --no-pager --lines=0 status alloy-agent || true
+
+if [[ "$USE_TLS" -eq 1 ]]; then
+  echo "[deploy] waiting for HTTPS endpoint https://${CONTROL_DOMAIN} (Caddy certificate) ..."
+  READY=0
+  for _ in $(seq 1 90); do
+    CODE="$(curl --noproxy '*' -sS --max-time 4 \
+      --resolve "${CONTROL_DOMAIN}:443:127.0.0.1" \
+      -o /dev/null -w '%{http_code}' \
+      "https://${CONTROL_DOMAIN}/v1/health" 2>/dev/null || true)"
+    if [[ "$CODE" == "401" || "$CODE" == "200" ]]; then
+      READY=1
+      break
+    fi
+    sleep 2
+  done
+  if [[ "$READY" -ne 1 ]]; then
+    echo "---- journalctl -u caddy (last 30 lines) ----" >&2
+    journalctl -u caddy --no-pager -n 30 -o cat >&2 || true
+    die "HTTPS control endpoint did not become ready; check that ${CONTROL_DOMAIN} resolves to this VPS, port 443 is reachable, and HAProxy routes its SNI to Caddy. The api_token remains in /etc/alloy/agent.json."
+  fi
+fi
+
+API_TOKEN="$(python3 - /etc/alloy/agent.json <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+print(cfg.get("api_token", ""))
+PY
+)"
+if [[ "$USE_TLS" -eq 1 ]]; then
+  API_URL="https://${CONTROL_DOMAIN}"
+else
+  HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  if [[ -z "$HOST_IP" ]]; then HOST_IP="<server-ip>"; fi
+  API_URL="http://${HOST_IP}:${LISTEN_PORT}"
+fi
+
 echo
 echo "[deploy] done. alloy-agent: $(systemctl is-active alloy-agent || true)"
-echo "[deploy] waiting for Controller: add this VPS in the Controller panel"
-echo "         (API URL defaults to http://<public-ip>:8848; copy the api_token printed above into the node form)."
-echo "[deploy] watch logs: journalctl -u alloy-agent -f"
+echo "[deploy] API URL  : ${API_URL}"
+echo "[deploy] API Token: ${API_TOKEN}"
+if [[ "$USE_TLS" -eq 1 ]]; then
+  echo "[deploy] Control  : SNI ${CONTROL_DOMAIN} -> Caddy 127.0.0.1:8443 -> 127.0.0.1:${AGENT_PORT}"
+fi
+echo "[deploy] waiting for Controller: add this VPS in the Controller panel with the API URL and API Token above."
+echo "[deploy] watch logs: journalctl -u alloy-agent -f  (HTTPS/Caddy: journalctl -u caddy -f)"
