@@ -307,6 +307,7 @@ func TestEndToEndDistributed(t *testing.T) {
 	clashText := string(clashBody)
 	for _, want := range []string{
 		"type: vless", "reality-opts:", "public-key:", "short-id:", "servername: www.microsoft.com",
+		"support-x25519mlkem768: true", "client-fingerprint: chrome",
 		"flow: xtls-rprx-vision", "proxy-groups:", "vless@tokyo-1[2x]",
 		"external-controller: :50909", "secret: alloy-local-api", "redir-udp: true",
 		"rule-providers:", "custom1:", "custom2:", "DOMAIN-SUFFIX,www.baidu.com",
@@ -354,6 +355,7 @@ func TestEndToEndDistributed(t *testing.T) {
 	}
 	linkText := string(decoded)
 	if !strings.HasPrefix(linkText, "vless://") || !strings.Contains(linkText, "security=reality") ||
+		!strings.Contains(linkText, "support-x25519mlkem768=true") ||
 		!strings.Contains(linkText, "flow=xtls-rprx-vision") || !strings.Contains(linkText, "pbk=") ||
 		!strings.Contains(linkText, "sid=") || !strings.Contains(linkText, "sni=www.microsoft.com") ||
 		strings.Contains(strings.ToLower(linkText), "shadow") {

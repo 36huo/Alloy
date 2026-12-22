@@ -173,21 +173,7 @@ func clashProxySection(nodes []model.Node, u *model.User) (string, error) {
 	proxies := make([]clashProxy, 0, len(nodes))
 	names := subProxyNames(nodes)
 	for i := range nodes {
-		n := nodes[i]
-		proxies = append(proxies, clashProxy{
-			Name:              names[i],
-			Server:            n.PublicHost,
-			Port:              n.PublicPort,
-			Type:              "vless",
-			UUID:              u.UUID,
-			Network:           "tcp",
-			UDP:               true,
-			TLS:               true,
-			Flow:              "xtls-rprx-vision",
-			Servername:        n.RealitySNI,
-			RealityOpts:       clashRealityOpts{PublicKey: n.RealityPublicKey, ShortID: n.RealityShortID},
-			ClientFingerprint: "randomized",
-		})
+		proxies = append(proxies, makeClashProxy(&nodes[i], u, names[i]))
 	}
 	b, err := yaml.Marshal(struct {
 		Proxies []clashProxy `yaml:"proxies"`

@@ -92,6 +92,7 @@ func vlessLink(n *model.Node, name string, u *model.User) string {
 	q.Set("sni", n.RealitySNI)
 	q.Set("sid", n.RealityShortID)
 	q.Set("spx", "/")
+	q.Set("support-x25519mlkem768", "true")
 	q.Set("flow", "xtls-rprx-vision")
 	q.Set("encryption", "none")
 	q.Set("headerType", "none")
@@ -299,8 +300,9 @@ type clashDNS struct {
 }
 
 type clashRealityOpts struct {
-	PublicKey string `yaml:"public-key"`
-	ShortID   string `yaml:"short-id"`
+	PublicKey             string `yaml:"public-key"`
+	ShortID               string `yaml:"short-id"`
+	SupportX25519MLKEM768 bool   `yaml:"support-x25519mlkem768,omitempty"`
 }
 
 type clashProxy struct {
@@ -326,25 +328,35 @@ type clashGroup struct {
 	Proxies  []string `yaml:"proxies"`
 }
 
+func makeClashProxy(n *model.Node, u *model.User, name string) clashProxy {
+	return clashProxy{
+		Name:       name,
+		Server:     n.PublicHost,
+		Port:       n.PublicPort,
+		Type:       "vless",
+		UUID:       u.UUID,
+		Network:    "tcp",
+		UDP:        true,
+		TLS:        true,
+		Flow:       "xtls-rprx-vision",
+		Servername: n.RealitySNI,
+		RealityOpts: clashRealityOpts{
+			PublicKey:             n.RealityPublicKey,
+			ShortID:               n.RealityShortID,
+			SupportX25519MLKEM768: true,
+		},
+		// Mihomo only supports chrome/firefox/safari/ios/android/edge/360/qq/random
+		// fingerprints; chrome also carries the X25519MLKEM768 key share required
+		// by Xray-core v26.9.8+ REALITY servers.
+		ClientFingerprint: "chrome",
+	}
+}
+
 func buildClashConfig(nodes []model.Node, u *model.User) ([]byte, error) {
 	names := subProxyNames(nodes)
 	proxies := make([]clashProxy, 0, len(nodes))
 	for i := range nodes {
-		n := nodes[i]
-		proxies = append(proxies, clashProxy{
-			Name:              names[i],
-			Server:            n.PublicHost,
-			Port:              n.PublicPort,
-			Type:              "vless",
-			UUID:              u.UUID,
-			Network:           "tcp",
-			UDP:               true,
-			TLS:               true,
-			Flow:              "xtls-rprx-vision",
-			Servername:        n.RealitySNI,
-			RealityOpts:       clashRealityOpts{PublicKey: n.RealityPublicKey, ShortID: n.RealityShortID},
-			ClientFingerprint: "randomized",
-		})
+		proxies = append(proxies, makeClashProxy(&nodes[i], u, names[i]))
 	}
 	var groups []clashGroup
 	var rules []string
