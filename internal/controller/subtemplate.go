@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -254,6 +255,7 @@ func renderClashTemplate(tpl string, nodes []model.Node, u *model.User) ([]byte,
 		return nil, err
 	}
 	names := subProxyNames(nodes)
+	sort.Strings(names)
 	out := applyTemplate(tpl, map[string]string{
 		"{{PROXIES}}":     proxies,
 		"{{PROXY_NAMES}}": clashFlowNames(names),
@@ -274,6 +276,7 @@ func surgeProxyLines(nodes []model.Node, u *model.User) string {
 
 func renderSurgeTemplate(tpl string, nodes []model.Node, u *model.User, managedURL string) []byte {
 	names := subProxyNames(nodes)
+	sort.Strings(names)
 	out := applyTemplate(tpl, map[string]string{
 		"{{MANAGED_CONFIG}}": "#!MANAGED-CONFIG " + managedURL + " interval=86400 strict=false",
 		"{{PROXY_LINES}}":    surgeProxyLines(nodes, u),

@@ -1,0 +1,32 @@
+package controller
+
+import (
+	"strings"
+	"testing"
+
+	"alloy/internal/model"
+)
+
+func TestTemplateProxyNamesSorted(t *testing.T) {
+	nodes := []model.Node{
+		{ID: 1, Name: "z-us", PublicHost: "203.0.113.1", PublicPort: 443, RealitySNI: "a.example.com", RealityPublicKey: "pk1", RealityShortID: "01", ProviderCountMode: "both"},
+		{ID: 2, Name: "a-jp", PublicHost: "203.0.113.2", PublicPort: 443, RealitySNI: "b.example.com", RealityPublicKey: "pk2", RealityShortID: "02", ProviderCountMode: "both"},
+		{ID: 3, Name: "m-hk", PublicHost: "203.0.113.3", PublicPort: 443, RealitySNI: "c.example.com", RealityPublicKey: "pk3", RealityShortID: "03", ProviderCountMode: "both"},
+	}
+	u := &model.User{ID: 1, UUID: "00000000-0000-0000-0000-000000000001"}
+
+	clash, err := renderClashTemplate("proxies:\n{{PROXIES}}\ngroups:\n  proxies: [{{PROXY_NAMES}}]\n", nodes, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantClash := `"vless@a-jp[2x]", "vless@m-hk[2x]", "vless@z-us[2x]"`
+	if !strings.Contains(string(clash), wantClash) {
+		t.Fatalf("clash proxy names not sorted:\n%s", clash)
+	}
+
+	surge := renderSurgeTemplate("[Proxy]\n{{PROXY_LINES}}\n[Proxy Group]\ng = select,{{PROXY_NAMES}}\n", nodes, u, "http://example.invalid/sub")
+	wantSurge := "vless@a-jp[2x],vless@m-hk[2x],vless@z-us[2x]"
+	if !strings.Contains(string(surge), wantSurge) {
+		t.Fatalf("surge proxy names not sorted:\n%s", surge)
+	}
+}
