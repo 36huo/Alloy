@@ -95,9 +95,9 @@ curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
   sudo ALLOY_CLUSTER_SECRET=<cluster_secret> bash -s --
 ```
 
-脚本会安装 haproxy / Xray / shadow-tls / Caddy / alloy-agent，自动检测公网 IPv4 并以 `<ip>.nip.io` 作为控制域名：Caddy 只监听 `127.0.0.1:8443` 并在该域名上签发 Let's Encrypt 证书，HAProxy 在 443 按控制域名 SNI 透传到 Caddy，Agent 只监听 `127.0.0.1:8848`。安装完成后脚本会打印完整的 `API URL`（`https://<ip>.nip.io`）和该 VPS 专属的 `api_token`，写入 `/etc/alloy/agent.json` 后启动 Agent 等待 Controller 连接。
+脚本会安装 haproxy / Xray / shadow-tls / Caddy / alloy-agent，自动检测公网 IPv4 并以 `<ip>.nip.io` 作为控制域名：Caddy 监听 8443 并在该域名上签发 Let's Encrypt 证书，HAProxy 在 443 按控制域名 SNI 透传到 Caddy 的 8443，Agent 只监听 `127.0.0.1:8848`。安装完成后脚本会打印完整的 `API URL`（`https://<ip>.nip.io`）和该 VPS 专属的 `api_token`，写入 `/etc/alloy/agent.json` 后启动 Agent 等待 Controller 连接。
 
-之后在 Controller 面板“节点”中添加这台 VPS：填公网地址、Reality/ShadowTLS SNI、API URL（直接填脚本打印的 `https://<ip>.nip.io`）以及脚本打印的 `api_token`。Controller 用该 token 连接节点、分配 `node_id`、下发 Controller 公钥（Ed25519），后续配置全部由私钥签名、节点公钥验签；`cluster_secret` 仅用于节点间账本同步。Controller 下发 HAProxy 配置时会自动保留控制域名的 SNI 分流。
+之后在 Controller 面板“节点”中添加这台 VPS：填公网地址、Reality/ShadowTLS SNI、API URL（直接填脚本打印的 `https://<ip>.nip.io`）以及脚本打印的 `api_token`。Controller 用该 token 连接节点、分配 `node_id`、下发 Controller 公钥（Ed25519），后续配置全部由私钥签名、节点公钥验签；`cluster_secret` 仅用于节点间账本同步。控制域名 SNI 列表和后端 `alloy_control` 由安装脚本写入 `/etc/haproxy/alloy-control-sni.list` 与 `/etc/haproxy/conf.d/alloy-control.cfg`，Controller 下发配置时不会覆盖这两个文件。
 
 局域网 / 无公网 443 入口的测试节点可加 `--no-tls`，回退为 HTTP 直连 `0.0.0.0:8848`。需要自定义控制域名可用 `--control-domain node1.example.com`。
 

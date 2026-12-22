@@ -53,11 +53,11 @@ XRAY_URL="${XRAY_URL:-https://github.com/XTLS/Xray-core/releases/download/${XRAY
 SHADOWTLS_URL="${SHADOWTLS_URL:-https://github.com/ihciah/shadow-tls/releases/download/${SHADOWTLS_VERSION}/${ST_ASSET}}"
 CADDY_URL="${CADDY_URL:-https://github.com/caddyserver/caddy/releases/download/${CADDY_VERSION}/${CADDY_ASSET}}"
 
-echo "[1/7] Installing base packages (haproxy, curl, unzip, ca-certificates)..."
+echo "[1/7] Installing base packages (haproxy, curl, unzip, ca-certificates, python3)..."
 apt-get update
 apt-get install -y --no-install-recommends \
   -o Dpkg::Options::="--force-confold" \
-  haproxy curl unzip ca-certificates
+  haproxy curl unzip ca-certificates python3
 
 echo "[2/7] Installing Xray ${XRAY_VERSION} from ${XRAY_URL} ..."
 tmpdir="$(mktemp -d)"
@@ -148,20 +148,48 @@ if [[ ! -s /etc/caddy/Caddyfile ]]; then
     auto_https off
 }
 
-http://127.0.0.1:8443 {
+:8443 {
     respond "alloy-caddy-placeholder"
 }
 CADDYFILE
 fi
 
+# Static HAProxy control-plane files live outside the controller-managed
+# haproxy.cfg. The backend is loaded via /etc/haproxy/conf.d/ and the SNI list
+# file is referenced by a fixed ACL rule in frontend alloy_in.
+install -d -m 0755 /etc/haproxy/conf.d
+cat > /etc/haproxy/conf.d/alloy-control.cfg <<'HACONTROL'
+backend alloy_control
+    mode tcp
+    server caddy 127.0.0.1:8443
+HACONTROL
+chmod 0644 /etc/haproxy/conf.d/alloy-control.cfg
+if [[ -n "$ALLOY_CONTROL_DOMAIN" ]]; then
+  printf '%s\n' "$ALLOY_CONTROL_DOMAIN" > /etc/haproxy/alloy-control-sni.list
+elif [[ ! -f /etc/haproxy/alloy-control-sni.list ]]; then
+  : > /etc/haproxy/alloy-control-sni.list
+fi
+chmod 0644 /etc/haproxy/alloy-control-sni.list
+
 # Ubuntu's default haproxy.cfg binds :80 and :443 with its own backend. Replace
-# it with an Alloy placeholder that only binds :443 and, when a control domain is
-# provided, routes that SNI to Caddy so the controller can reach the agent over
-# HTTPS before the first real config push. Keep an already Alloy-managed config.
-if [[ ! -f /etc/haproxy/haproxy.cfg ]] || ! grep -q '^frontend alloy_in' /etc/haproxy/haproxy.cfg; then
-  {
-    cat <<'HACFG'
-global
+# it with an Alloy placeholder that only binds :443 and references the static
+# control SNI list. Existing Alloy configs are migrated in place (old inline
+# alloy_control routes/backends are removed to avoid duplicate backend names).
+python3 - /etc/haproxy/haproxy.cfg <<'PY'
+import re
+import sys
+
+path = sys.argv[1]
+try:
+    lines = open(path).read().splitlines()
+except FileNotFoundError:
+    lines = []
+has_frontend = any(
+    not l.startswith((" ", "\t")) and l.strip().startswith("frontend alloy_in")
+    for l in lines
+)
+if not has_frontend:
+    lines = """global
     maxconn 4096
 
 defaults
@@ -176,16 +204,76 @@ frontend alloy_in
     mode tcp
     tcp-request inspect-delay 5s
     tcp-request content accept if { req_ssl_hello_type 1 }
-HACFG
-    if [[ -n "$ALLOY_CONTROL_DOMAIN" ]]; then
-      printf '    use_backend alloy_control if { req_ssl_sni -i %s }\n\n' "$ALLOY_CONTROL_DOMAIN"
-      cat <<'HACFG'
-backend alloy_control
-    mode tcp
-    server caddy 127.0.0.1:8443
-HACFG
-    fi
-  } > /etc/haproxy/haproxy.cfg
+""".splitlines()
+
+out = []
+i = 0
+while i < len(lines):
+    l = lines[i]
+    if l.strip().startswith("use_backend alloy_control "):
+        i += 1
+        continue
+    if re.match(r"^\s*backend\s+alloy_control\s*$", l):
+        i += 1
+        while i < len(lines):
+            nl = lines[i]
+            if nl.strip() == "":
+                j = i + 1
+                while j < len(lines) and lines[j].strip() == "":
+                    j += 1
+                if j >= len(lines) or not lines[j].startswith((" ", "\t")):
+                    i = j
+                    break
+                i += 1
+                continue
+            if nl.startswith((" ", "\t")):
+                i += 1
+                continue
+            break
+        continue
+    out.append(l)
+    i += 1
+lines = out
+while lines and lines[-1].strip() == "":
+    lines.pop()
+
+start = None
+for idx, l in enumerate(lines):
+    if not l.startswith((" ", "\t")) and l.strip().startswith("frontend alloy_in"):
+        start = idx
+        break
+if start is None:
+    raise SystemExit("frontend alloy_in not found")
+
+end = len(lines)
+for idx in range(start + 1, len(lines)):
+    if lines[idx] and not lines[idx].startswith((" ", "\t")):
+        end = idx
+        break
+rule = "    use_backend alloy_control if { req_ssl_sni -i -f /etc/haproxy/alloy-control-sni.list }"
+use_indices = [idx for idx in range(start + 1, end) if lines[idx].strip().startswith("use_backend ")]
+if use_indices:
+    ins = use_indices[-1] + 1
+else:
+    ins = end
+    while ins > start + 1 and lines[ins - 1].strip() == "":
+        ins -= 1
+lines.insert(ins, rule)
+open(path, "w").write("\n".join(lines) + "\n")
+PY
+
+install -d -m 0755 /etc/systemd/system/haproxy.service.d
+cat > /etc/systemd/system/haproxy.service.d/alloy.conf <<'HADROP'
+[Service]
+ExecStart=
+ExecStart=/usr/sbin/haproxy -Ws -f /etc/haproxy/haproxy.cfg -f /etc/haproxy/conf.d/ -p $PIDFILE $EXTRAOPTS
+ExecReload=
+ExecReload=/usr/sbin/haproxy -Ws -f /etc/haproxy/haproxy.cfg -f /etc/haproxy/conf.d/ -c $EXTRAOPTS
+ExecReload=/bin/kill -USR2 $MAINPID
+HADROP
+if ! haproxy -c -f /etc/haproxy/haproxy.cfg -f /etc/haproxy/conf.d/ >/dev/null; then
+  echo "HAProxy config validation failed" >&2
+  exit 1
 fi
 
 cat > /etc/systemd/system/caddy.service <<'CADDYSVC'

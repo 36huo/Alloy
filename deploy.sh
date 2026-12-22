@@ -3,7 +3,7 @@
 # 只需要提供 cluster_secret：
 #   - 自动安装 haproxy / Xray / shadow-tls / Caddy / alloy-agent；
 #   - 自动检测公网 IPv4，使用 <ip>.nip.io 作为管理域名；
-#   - Caddy 在 127.0.0.1:8443 终止 TLS，HAProxy 按该域名的 SNI 转发到 Caddy；
+#   - Caddy 在 8443 终止 TLS，HAProxy 按控制域名 SNI 转发到 Caddy；
 #   - alloy-agent 只监听 127.0.0.1:8848（HTTPS 模式）；
 #   - 在节点本地生成该 VPS 专属 api_token；
 #   - 输出面板添加节点所需的 API URL 和 api_token。
@@ -79,22 +79,37 @@ detect_public_ip() {
   return 1
 }
 
-ensure_haproxy_control_route() {
-  local path="$1" domain="$2"
-  python3 - "$path" "$domain" <<'PY'
+ensure_haproxy_layout() {
+  local domain="$1"
+  install -d -m 0755 /etc/haproxy/conf.d
+  cat > /etc/haproxy/conf.d/alloy-control.cfg <<'HACONTROL'
+backend alloy_control
+    mode tcp
+    server caddy 127.0.0.1:8443
+HACONTROL
+  chmod 0644 /etc/haproxy/conf.d/alloy-control.cfg
+  if [[ -n "$domain" ]]; then
+    printf '%s\n' "$domain" > /etc/haproxy/alloy-control-sni.list
+  else
+    : > /etc/haproxy/alloy-control-sni.list
+  fi
+  chmod 0644 /etc/haproxy/alloy-control-sni.list
+
+  python3 - /etc/haproxy/haproxy.cfg <<'PY'
 import re
 import sys
 
-path, domain = sys.argv[1], sys.argv[2]
+path = sys.argv[1]
 try:
-    text = open(path).read()
+    lines = open(path).read().splitlines()
 except FileNotFoundError:
-    text = ""
-
-lines = text.splitlines()
-has_frontend = any(not l.startswith((" ", "\t")) and l.strip().startswith("frontend alloy_in") for l in lines)
+    lines = []
+has_frontend = any(
+    not l.startswith((" ", "\t")) and l.strip().startswith("frontend alloy_in")
+    for l in lines
+)
 if not has_frontend:
-    content = f"""global
+    lines = """global
     maxconn 4096
 
 defaults
@@ -108,17 +123,10 @@ frontend alloy_in
     bind *:443
     mode tcp
     tcp-request inspect-delay 5s
-    tcp-request content accept if {{ req_ssl_hello_type 1 }}
-    use_backend alloy_control if {{ req_ssl_sni -i {domain} }}
+    tcp-request content accept if { req_ssl_hello_type 1 }
+""".splitlines()
 
-backend alloy_control
-    mode tcp
-    server caddy 127.0.0.1:8443
-"""
-    open(path, "w").write(content)
-    sys.exit(0)
-
-# Remove an existing control route line and backend alloy_control block.
+# Remove old inline control routes/backends; they now live in static files.
 out = []
 i = 0
 while i < len(lines):
@@ -162,6 +170,7 @@ for idx in range(start + 1, len(lines)):
     if lines[idx] and not lines[idx].startswith((" ", "\t")):
         end = idx
         break
+rule = "    use_backend alloy_control if { req_ssl_sni -i -f /etc/haproxy/alloy-control-sni.list }"
 use_indices = [idx for idx in range(start + 1, end) if lines[idx].strip().startswith("use_backend ")]
 if use_indices:
     ins = use_indices[-1] + 1
@@ -169,13 +178,23 @@ else:
     ins = end
     while ins > start + 1 and lines[ins - 1].strip() == "":
         ins -= 1
-lines.insert(ins, f"    use_backend alloy_control if {{ req_ssl_sni -i {domain} }}")
-lines.append("")
-lines.append("backend alloy_control")
-lines.append("    mode tcp")
-lines.append("    server caddy 127.0.0.1:8443")
+lines.insert(ins, rule)
 open(path, "w").write("\n".join(lines) + "\n")
 PY
+
+  install -d -m 0755 /etc/systemd/system/haproxy.service.d
+  cat > /etc/systemd/system/haproxy.service.d/alloy.conf <<'HADROP'
+[Service]
+ExecStart=
+ExecStart=/usr/sbin/haproxy -Ws -f /etc/haproxy/haproxy.cfg -f /etc/haproxy/conf.d/ -p $PIDFILE $EXTRAOPTS
+ExecReload=
+ExecReload=/usr/sbin/haproxy -Ws -f /etc/haproxy/haproxy.cfg -f /etc/haproxy/conf.d/ -c $EXTRAOPTS
+ExecReload=/bin/kill -USR2 $MAINPID
+HADROP
+  systemctl daemon-reload
+  if ! haproxy -c -f /etc/haproxy/haproxy.cfg -f /etc/haproxy/conf.d/ >/dev/null; then
+    die "HAProxy config validation failed"
+  fi
 }
 
 while [[ $# -gt 0 ]]; do
@@ -291,11 +310,17 @@ if [[ ! "$AGENT_PORT" =~ ^[0-9]+$ ]]; then
   die "could not determine agent listen port from $LISTEN_EFFECTIVE"
 fi
 
+LAYOUT_DOMAIN=""
+if [[ "$USE_TLS" -eq 1 ]]; then
+  LAYOUT_DOMAIN="$CONTROL_DOMAIN"
+fi
+ensure_haproxy_layout "$LAYOUT_DOMAIN"
+systemctl restart haproxy
+
 if [[ "$USE_TLS" -eq 1 ]]; then
   echo "[deploy] configuring control endpoint https://${CONTROL_DOMAIN} -> 127.0.0.1:${AGENT_PORT} ..."
   install -d -m 0755 /etc/caddy
   install -d -m 0700 /var/lib/caddy /var/lib/caddy/data /var/lib/caddy/config
-  ensure_haproxy_control_route /etc/haproxy/haproxy.cfg "$CONTROL_DOMAIN"
   {
     echo "{"
     if [[ -n "$ACME_EMAIL" ]]; then
@@ -306,7 +331,6 @@ if [[ "$USE_TLS" -eq 1 ]]; then
     echo "}"
     echo
     echo "${CONTROL_DOMAIN} {"
-    echo "    bind 127.0.0.1"
     echo "    reverse_proxy 127.0.0.1:${AGENT_PORT}"
     echo "}"
   } > /etc/caddy/Caddyfile
@@ -315,9 +339,6 @@ if [[ "$USE_TLS" -eq 1 ]]; then
     die "Caddyfile validation failed"
   fi
   systemctl enable caddy >/dev/null 2>&1 || true
-  if ! systemctl reload haproxy >/dev/null 2>&1; then
-    systemctl restart haproxy
-  fi
   systemctl restart caddy
 fi
 
@@ -433,7 +454,7 @@ echo "[deploy] done. alloy-agent: $(systemctl is-active alloy-agent || true)"
 echo "[deploy] API URL  : ${API_URL}"
 echo "[deploy] API Token: ${API_TOKEN}"
 if [[ "$USE_TLS" -eq 1 ]]; then
-  echo "[deploy] Control  : SNI ${CONTROL_DOMAIN} -> Caddy 127.0.0.1:8443 -> 127.0.0.1:${AGENT_PORT}"
+  echo "[deploy] Control  : SNI ${CONTROL_DOMAIN} -> Caddy :8443 -> 127.0.0.1:${AGENT_PORT}"
 fi
 echo "[deploy] waiting for Controller: add this VPS in the Controller panel with the API URL and API Token above."
 echo "[deploy] watch logs: journalctl -u alloy-agent -f  (HTTPS/Caddy: journalctl -u caddy -f)"

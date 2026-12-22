@@ -234,7 +234,7 @@ func (s *Server) handleUserSubRenew(w http.ResponseWriter, r *http.Request) {
 	}
 	token := u.SubToken
 	rotated := false
-	if token == "" || u.SubExpiresAt <= now {
+	if token == "" {
 		token = randToken(24)
 		rotated = true
 	}

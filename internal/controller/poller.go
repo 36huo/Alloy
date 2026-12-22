@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -131,6 +132,33 @@ func itoa(v int64) string {
 	return string(b[i:])
 }
 
+// legacyStaticAgent reports whether the node runs an agent older than v0.1.11,
+// which does not load HAProxy configs from /etc/haproxy/conf.d/ and has no
+// static control SNI list file. Pushing the new controller-rendered main config
+// to such a node would make HAProxy fail validation, so defer static pushes
+// until the node is redeployed with a newer agent/install script.
+func legacyStaticAgent(version string) bool {
+	v := strings.TrimPrefix(strings.TrimSpace(version), "v")
+	parts := strings.SplitN(v, ".", 3)
+	if len(parts) != 3 {
+		return false
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minor, err2 := strconv.Atoi(parts[1])
+	patchStr := parts[2]
+	if i := strings.IndexAny(patchStr, "-+"); i >= 0 {
+		patchStr = patchStr[:i]
+	}
+	patch, err3 := strconv.Atoi(patchStr)
+	if err1 != nil || err2 != nil || err3 != nil {
+		return false
+	}
+	if major != 0 {
+		return false
+	}
+	return minor < 1 || (minor == 1 && patch < 11)
+}
+
 func (s *Server) pollNode(ctx context.Context, node *model.Node, sc model.SignedConfig) {
 	var h model.Health
 	if _, err := s.nodeRequest(ctx, node, http.MethodGet, "/v1/health", nil, &h); err != nil {
@@ -143,7 +171,11 @@ func (s *Server) pollNode(ctx context.Context, node *model.Node, sc model.Signed
 	msg := h.Message
 
 	// static config is optional: only nodes with manage_static participate.
-	if h.ManageStatic {
+	if h.ManageStatic && legacyStaticAgent(h.Version) {
+		s.logThrottled("static-legacy-"+itoa(node.ID), 5*time.Minute,
+			"controller: node %d (%s) agent %s predates split HAProxy control config; skipping static push (re-run deploy.sh to upgrade)",
+			node.ID, node.Name, h.Version)
+	} else if h.ManageStatic {
 		files, hash, err := configgen.RenderStatic(node)
 		if err != nil {
 			s.logThrottled("static-render-"+itoa(node.ID), 60*time.Second, "controller: render static node %d: %v", node.ID, err)

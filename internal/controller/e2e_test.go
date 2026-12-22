@@ -276,13 +276,16 @@ func TestEndToEndDistributed(t *testing.T) {
 	if code := uapi.do("POST", "/api/user/subscription/renew", nil, &renewResp); code != 200 {
 		t.Fatalf("user renew: %d", code)
 	}
-	if !renewResp.Subscription.Active || !renewResp.Rotated {
+	if !renewResp.Subscription.Active || renewResp.Rotated {
 		t.Fatalf("unexpected renew response: %+v", renewResp)
 	}
 	if d := renewResp.Subscription.ExpiresAt - nowUnix; d < 1700 || d > 1900 {
 		t.Fatalf("unexpected ttl %d", d)
 	}
 	subPath := renewResp.Subscription.ClashPath
+	if subPath != "/api/sub/"+bobResp.User.SubToken+"/clash" {
+		t.Fatalf("renew must keep the existing subscription address, got %q", subPath)
+	}
 	if !strings.HasPrefix(subPath, "/api/sub/") || !strings.HasSuffix(subPath, "/clash") {
 		t.Fatalf("unexpected clash path %q", subPath)
 	}
@@ -567,7 +570,8 @@ rules:
 		return usageResp.UsedBytes > 0 && len(usageResp.Nodes) == 1 && usageResp.Nodes[0].NodeID == nodeResp.Node.ID && usageResp.Nodes[0].Total > 0
 	})
 
-	// Expired subscription links are rejected; renewing an expired token rotates it.
+	// Expired subscription links are rejected; renewing an expired token keeps
+	// the same address. Only an explicit rotate generates a new address.
 	subToken := strings.Split(strings.TrimPrefix(subPath, "/api/sub/"), "/")[0]
 	if err := st.UpdateUserSubscription(bobID, subToken, nowUnix-10); err != nil {
 		t.Fatal(err)
@@ -586,8 +590,8 @@ rules:
 		} `json:"subscription"`
 		Rotated bool `json:"rotated"`
 	}
-	if code := uapi.do("POST", "/api/user/subscription/renew", nil, &renew2); code != 200 || !renew2.Rotated || renew2.Subscription.ClashPath == subPath {
-		t.Fatalf("expired renew should rotate: code=%d resp=%+v", code, renew2)
+	if code := uapi.do("POST", "/api/user/subscription/renew", nil, &renew2); code != 200 || renew2.Rotated || renew2.Subscription.ClashPath != subPath {
+		t.Fatalf("expired renew must keep subscription address: code=%d resp=%+v", code, renew2)
 	}
 	resp, err = http.Get(ts.URL + renew2.Subscription.ClashPath)
 	if err != nil {
@@ -596,6 +600,23 @@ rules:
 	resp.Body.Close()
 	if resp.StatusCode != 200 {
 		t.Fatalf("renewed subscription failed: %d", resp.StatusCode)
+	}
+	var rotateResp struct {
+		Subscription struct {
+			ClashPath string `json:"clash_path"`
+		} `json:"subscription"`
+	}
+	if code := uapi.do("POST", "/api/user/subscription/rotate", nil, &rotateResp); code != 200 ||
+		rotateResp.Subscription.ClashPath == subPath || !strings.HasPrefix(rotateResp.Subscription.ClashPath, "/api/sub/") {
+		t.Fatalf("explicit rotate should change subscription address: code=%d resp=%+v", code, rotateResp)
+	}
+	resp, err = http.Get(ts.URL + rotateResp.Subscription.ClashPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("rotated subscription failed: %d", resp.StatusCode)
 	}
 
 	// User portal page is served.

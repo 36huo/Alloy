@@ -151,9 +151,11 @@ func TestRenderHaproxyControlSNI(t *testing.T) {
 		t.Fatal(err)
 	}
 	txt := string(h)
-	if !strings.Contains(txt, "use_backend alloy_control if { req_ssl_sni -i 203.0.113.10.nip.io }") ||
-		!strings.Contains(txt, "backend alloy_control\n    mode tcp\n    server caddy 127.0.0.1:8443") {
-		t.Fatalf("control sni route missing:\n%s", txt)
+	if !strings.Contains(txt, "use_backend alloy_control if { req_ssl_sni -i -f "+ControlSNIListPath+" }") {
+		t.Fatalf("control sni list route missing:\n%s", txt)
+	}
+	if strings.Contains(txt, "\nbackend alloy_control") {
+		t.Fatalf("backend alloy_control must live in the installer-managed file, not controller config:\n%s", txt)
 	}
 	if ControlSNIForAPIURL("http://203.0.113.10:8848") != "" {
 		t.Fatal("http API URL must not produce a control SNI route")
