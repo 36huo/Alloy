@@ -70,6 +70,22 @@ go test ./internal/xrayapi -v -run TestReal
 - `internal/controller`：面板 API、节点轮询、订阅生成、内嵌 Web 面板
 - `deploy/`、`docs/`
 
+## 安装 Controller
+
+在一台新的 Ubuntu VPS（或本机）上以 root 执行：
+
+```bash
+curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy-controller.sh | sudo bash
+```
+
+脚本会安装最新版 `alloy-controller`、创建 systemd 服务，并在安装完成后输出：
+
+- 面板访问地址（默认端口 8081）
+- 管理员用户名和随机密码
+- 当前集群的 `cluster_secret`
+
+首次安装的凭据同时保存到 `/root/alloy-controller-credentials.txt`（0600）。如需 HTTPS，可自行在前面加 Caddy/nginx 反向代理。
+
 ## 新 VPS 一句话部署
 
 只需要 `cluster_secret`，在新 VPS（Ubuntu、root）执行：

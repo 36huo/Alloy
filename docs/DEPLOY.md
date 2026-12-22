@@ -22,15 +22,23 @@ Agent API 端口包含管理能力和节点间同步，生产环境建议：
 
 ## 2. 安装 Controller（Leader）
 
+在 Ubuntu VPS（或本机）上以 root 执行：
+
 ```bash
-make build
-install -m 0755 bin/alloy-controller /usr/local/bin/
-cp deploy/systemd/alloy-controller.service /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable --now alloy-controller
+curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy-controller.sh | sudo bash
 ```
 
-首次启动如果没有管理员，会打印/使用传入的初始管理员密码（`--admin-password` 或 `ALLOY_ADMIN_PASSWORD`）。`--poll` 控制轮询/推送间隔（默认 10s），本地演示可调小。Controller 可以在任意节点上，也可以离线；它不在时节点继续运行。
+脚本会：
+
+- 下载并安装最新版 `alloy-controller` 到 `/usr/local/bin/alloy-controller`；
+- 创建并启动 `alloy-controller.service`（默认监听 `:8081`，数据库 `/var/lib/alloy/controller.db`）；
+- 首次安装时创建管理员账号并生成随机密码；
+- 读取并输出当前 `cluster_secret`；
+- 把管理员密码和 `cluster_secret` 保存到 `/root/alloy-controller-credentials.txt`（0600）。
+
+可选参数：`--listen :8081`、`--admin-user admin`、`--admin-password <密码>`、`--poll 10s`、`--controller-url <下载地址>`。
+
+如果前面需要 Caddy/nginx 做 HTTPS 反向代理，由管理员自行配置即可（面板/API 默认监听 8081）。
 
 ## 3. 安装节点
 
