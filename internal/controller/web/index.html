@@ -672,7 +672,7 @@ async function openUserDetail(id){
       </div>
       <div class="section-head"><h2>按协议流量（本账期）</h2></div>
       <div class="panel table-wrap"><table><thead><tr><th>协议</th><th>下行</th><th>上行</th></tr></thead><tbody>${protoRows}</tbody></table></div>
-      <p class="small muted" style="margin-bottom:0">订阅链接有效期 30 分钟，用户需登录用户中心获取/续期。当前订阅仅包含 VLESS+Reality 节点，ShadowTLS 暂不开放。</p>`,
+      <p class="small muted" style="margin-bottom:0">订阅链接长期有效（受 User-Agent 限制，重新生成会作废旧链接），用户登录用户中心查看或重新生成。当前订阅仅包含 VLESS+Reality 节点，ShadowTLS 暂不开放。</p>`,
       `<button class="btn secondary" onclick="closeModal()">关闭</button>`, true);
     $('#copy-sub').onclick = () => navigator.clipboard.writeText(clashURL).then(()=>toast('已复制'));
     $('#copy-links').onclick = () => navigator.clipboard.writeText(surgeURL).then(()=>toast('已复制'));

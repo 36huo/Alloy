@@ -226,14 +226,14 @@ func TestEndToEndDistributed(t *testing.T) {
 		return false
 	})
 
-	// Inactive subscription tokens (not renewed) must be rejected.
+	// Before the user configures a matching User-Agent, the default Go UA is rejected with 403.
 	resp, err := http.Get(ts.URL + "/api/sub/" + bobResp.User.SubToken + "/clash")
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected inactive subscription 403, got %d", resp.StatusCode)
+		t.Fatalf("expected UA-mismatch subscription 403, got %d", resp.StatusCode)
 	}
 
 	// User self-service login.
@@ -258,7 +258,7 @@ func TestEndToEndDistributed(t *testing.T) {
 	if code := uapi.do("GET", "/api/user/me", nil, &meResp); code != 200 {
 		t.Fatalf("user me: %d", code)
 	}
-	if meResp.View.Username != "bob" || meResp.Subscription.Active {
+	if meResp.View.Username != "bob" || !meResp.Subscription.Active {
 		t.Fatalf("unexpected initial me: %+v", meResp)
 	}
 	if len(meResp.Subscription.UAFilter) != 8 {
@@ -296,8 +296,8 @@ func TestEndToEndDistributed(t *testing.T) {
 	if !renewResp.Subscription.Active || renewResp.Rotated {
 		t.Fatalf("unexpected renew response: %+v", renewResp)
 	}
-	if d := renewResp.Subscription.ExpiresAt - nowUnix; d < 1700 || d > 1900 {
-		t.Fatalf("unexpected ttl %d", d)
+	if renewResp.Subscription.ExpiresAt != 0 {
+		t.Fatalf("subscription links should not expire, got expires_at=%d", renewResp.Subscription.ExpiresAt)
 	}
 	subPath := renewResp.Subscription.ClashPath
 	if subPath != "/api/sub/"+bobResp.User.SubToken+"/clash" {
@@ -400,9 +400,13 @@ func TestEndToEndDistributed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	uaDenyBody, _ := io.ReadAll(uaRespHTTP.Body)
 	uaRespHTTP.Body.Close()
 	if uaRespHTTP.StatusCode != http.StatusForbidden {
 		t.Fatalf("disallowed UA should get 403, got %d", uaRespHTTP.StatusCode)
+	}
+	if len(uaDenyBody) != 0 {
+		t.Fatalf("UA rejection should have empty body, got %q", uaDenyBody)
 	}
 	uaReqPartial, _ := http.NewRequest("GET", ts.URL+subPath, nil)
 	uaReqPartial.Header.Set("User-Agent", "Clash-Verge/v1.7")
@@ -642,8 +646,8 @@ rules:
 		return usageResp.UsedBytes > 0 && len(usageResp.Nodes) == 1 && usageResp.Nodes[0].NodeID == nodeResp.Node.ID && usageResp.Nodes[0].Total > 0
 	})
 
-	// Expired subscription links are rejected; renewing an expired token keeps
-	// the same address. Only an explicit rotate generates a new address.
+	// Subscription links no longer expire: an old sub_expires_at value must not
+	// invalidate the token; only an explicit rotate generates a new address.
 	subToken := strings.Split(strings.TrimPrefix(subPath, "/api/sub/"), "/")[0]
 	if err := st.UpdateUserSubscription(bobID, subToken, nowUnix-10); err != nil {
 		t.Fatal(err)
@@ -653,8 +657,8 @@ rules:
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expired subscription: got %d", resp.StatusCode)
+	if resp.StatusCode != 200 {
+		t.Fatalf("subscription should ignore legacy expiry, got %d", resp.StatusCode)
 	}
 	var renew2 struct {
 		Subscription struct {
@@ -663,7 +667,7 @@ rules:
 		Rotated bool `json:"rotated"`
 	}
 	if code := uapi.do("POST", "/api/user/subscription/renew", nil, &renew2); code != 200 || renew2.Rotated || renew2.Subscription.ClashPath != subPath {
-		t.Fatalf("expired renew must keep subscription address: code=%d resp=%+v", code, renew2)
+		t.Fatalf("renew must keep subscription address: code=%d resp=%+v", code, renew2)
 	}
 	resp, err = http.Get(ts.URL + renew2.Subscription.ClashPath)
 	if err != nil {

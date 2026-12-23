@@ -15,6 +15,14 @@ import (
 	"alloy/internal/model"
 )
 
+func writeSubErr(w http.ResponseWriter, status int, msg string) {
+	if msg == "" {
+		w.WriteHeader(status)
+		return
+	}
+	writeErr(w, status, msg)
+}
+
 func (s *Server) subscriptionUser(r *http.Request) (*model.User, int, string) {
 	token := r.PathValue("token")
 	if token == "" {
@@ -25,9 +33,6 @@ func (s *Server) subscriptionUser(r *http.Request) (*model.User, int, string) {
 		return nil, http.StatusNotFound, "subscription not found"
 	}
 	now := time.Now().Unix()
-	if u.SubExpiresAt <= now {
-		return nil, http.StatusForbidden, "subscription link expired, please login and renew"
-	}
 	if !u.Enabled {
 		return nil, http.StatusForbidden, "user disabled"
 	}
@@ -35,7 +40,8 @@ func (s *Server) subscriptionUser(r *http.Request) (*model.User, int, string) {
 		return nil, http.StatusForbidden, "user expired"
 	}
 	if !uaAllowed(u.SubUAFilter, r.UserAgent()) {
-		return nil, http.StatusForbidden, "user-agent not allowed"
+		// Do not reveal whether the token exists or why it was rejected.
+		return nil, http.StatusForbidden, ""
 	}
 	return u, http.StatusOK, ""
 }
@@ -174,7 +180,7 @@ func writeSubText(w http.ResponseWriter, contentType string, data []byte) {
 func (s *Server) handleSubClash(w http.ResponseWriter, r *http.Request) {
 	u, status, msg := s.subscriptionUser(r)
 	if u == nil {
-		writeErr(w, status, msg)
+		writeSubErr(w, status, msg)
 		return
 	}
 	nodes, err := s.usableNodes(time.Now())
@@ -205,7 +211,7 @@ func (s *Server) handleSubClash(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSubSurge(w http.ResponseWriter, r *http.Request) {
 	u, status, msg := s.subscriptionUser(r)
 	if u == nil {
-		writeErr(w, status, msg)
+		writeSubErr(w, status, msg)
 		return
 	}
 	nodes, err := s.usableNodes(time.Now())
@@ -236,7 +242,7 @@ func (s *Server) handleSubV2rayn(w http.ResponseWriter, r *http.Request) {
 func (s *Server) writeV2rayN(w http.ResponseWriter, r *http.Request) {
 	u, status, msg := s.subscriptionUser(r)
 	if u == nil {
-		writeErr(w, status, msg)
+		writeSubErr(w, status, msg)
 		return
 	}
 	nodes, err := s.usableNodes(time.Now())
@@ -484,7 +490,7 @@ func buildSurgeProfile(nodes []model.Node, u *model.User, managedURL string) []b
 func (s *Server) handleSubSingbox(w http.ResponseWriter, r *http.Request) {
 	u, status, msg := s.subscriptionUser(r)
 	if u == nil {
-		writeErr(w, status, msg)
+		writeSubErr(w, status, msg)
 		return
 	}
 	nodes, err := s.usableNodes(time.Now())

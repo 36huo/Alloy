@@ -132,15 +132,15 @@ type subInfo struct {
 
 func subInfoFor(u *model.User, now int64) subInfo {
 	if u.SubToken == "" {
-		return subInfo{TTLSeconds: model.SubscriptionTTL, UAFilter: u.SubUAFilter}
+		return subInfo{Active: false, UAFilter: u.SubUAFilter}
 	}
 	return subInfo{
 		ClashPath:  "/api/sub/" + u.SubToken + "/clash",
 		SurgePath:  "/api/sub/" + u.SubToken + "/surge",
 		V2raynPath: "/api/sub/" + u.SubToken + "/v2rayn",
-		ExpiresAt:  u.SubExpiresAt,
-		Active:     u.SubExpiresAt > now && u.Enabled && (u.ExpiresAt == 0 || now < u.ExpiresAt),
-		TTLSeconds: model.SubscriptionTTL,
+		ExpiresAt:  0,
+		Active:     u.Enabled && (u.ExpiresAt == 0 || now < u.ExpiresAt),
+		TTLSeconds: 0,
 		UAFilter:   u.SubUAFilter,
 	}
 }
@@ -224,6 +224,8 @@ func (s *Server) handleUserUsage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleUserSubRenew is kept for backward compatibility; subscription links no
+// longer expire after 30 minutes. It only creates a token if one is missing.
 func (s *Server) handleUserSubRenew(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	now := time.Now().Unix()
@@ -241,13 +243,12 @@ func (s *Server) handleUserSubRenew(w http.ResponseWriter, r *http.Request) {
 		token = randToken(24)
 		rotated = true
 	}
-	expires := now + model.SubscriptionTTL
-	if err := s.store.UpdateUserSubscription(u.ID, token, expires); err != nil {
+	if err := s.store.UpdateUserSubscription(u.ID, token, 0); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	u.SubToken = token
-	u.SubExpiresAt = expires
+	u.SubExpiresAt = 0
 	info := subInfoFor(u, now)
 	writeJSON(w, http.StatusOK, map[string]any{"subscription": info, "rotated": rotated})
 }
@@ -260,13 +261,12 @@ func (s *Server) handleUserSubRotate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := randToken(24)
-	expires := now + model.SubscriptionTTL
-	if err := s.store.UpdateUserSubscription(u.ID, token, expires); err != nil {
+	if err := s.store.UpdateUserSubscription(u.ID, token, 0); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	u.SubToken = token
-	u.SubExpiresAt = expires
+	u.SubExpiresAt = 0
 	writeJSON(w, http.StatusOK, map[string]any{"subscription": subInfoFor(u, now)})
 }
 

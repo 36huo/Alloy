@@ -139,14 +139,14 @@ systemctl enable --now xray shadowtls haproxy alloy-agent
 
 ## 5. 订阅、用户自助与面板
 
-- 用户自助门户：`/user`。管理员在创建/编辑用户时可设置登录密码（留空自动生成），用户用用户名+密码登录后可查看本人在各节点的流量、获取并续期订阅地址。
+- 用户自助门户：`/user`。管理员在创建/编辑用户时可设置登录密码（留空自动生成），用户用用户名+密码登录后可查看本人在各节点的流量、获取订阅地址。
 - 订阅格式（均为 VLESS+Reality，ShadowTLS/SS 暂不开放给用户）：
   - `/api/sub/<token>/clash`：Clash/Mihomo YAML（proxies + proxy-groups + rules）
   - `/api/sub/<token>/surge`：Surge 配置（[General]/[Proxy]/[Proxy Group]/[Rule]）
   - `/api/sub/<token>/v2rayn`：base64 的 `vless://` 链接列表
   - 兼容保留：`/api/sub/<token>/singbox`（仅 VLESS）、`/api/sub/<token>/links`（同 v2rayN）
-- 订阅 token 有效期 30 分钟：用户登录后在门户中点击“续期”可延长 30 分钟，续期不会更换订阅地址；只有点击“重新生成订阅地址”才会生成新地址并立刻作废旧地址。过期或未激活的订阅地址返回 403。
-- 订阅 User-Agent 限制：每个用户默认生成 8 位数字验证码，不能为空且长度至少 8 位；用户可在门户“我的订阅”中修改。拉取订阅时请求的完整 User-Agent 必须与该值严格一致（区分大小写），否则返回 403。
+- 订阅 token 长期有效：只要账号启用且未到期即可拉取，不再有 30 分钟有效期；只有点击“重新生成订阅地址”才会生成新地址并立刻作废旧地址。
+- 订阅 User-Agent 限制：每个用户默认生成 8 位数字验证码，不能为空且长度至少 8 位；用户可在门户“我的订阅”中修改。拉取订阅时请求的完整 User-Agent 必须与该值严格一致（区分大小写），否则直接返回空响应体的 403。
 - 模板优先级：用户自定义模板 > 管理员默认模板（面板“模板”页） > 内置默认模板。
 - 管理员默认模板：控制台“模板”页可编辑默认 Clash（`{{PROXIES}}`、`{{PROXY_NAMES}}`）和 Surge（`{{MANAGED_CONFIG}}`、`{{PROXY_LINES}}`、`{{PROXY_NAMES}}`）模板，保存后立即对未自定义模板的用户生效；可随时恢复内置默认。
 - 用户自定义模板：门户“自定义订阅模板”中覆盖自己的模板，留空即回落到管理员默认模板；保存时校验占位符和 Clash YAML 语法。

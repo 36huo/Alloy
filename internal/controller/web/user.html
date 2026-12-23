@@ -54,8 +54,6 @@ button,input{font:inherit;color:inherit}
 .ua-input{width:100%;border:1px solid var(--line);background:#fff;padding:8px 10px;border-radius:3px;outline:none;font-family:var(--mono);font-size:12px;margin-top:6px}
 .ua-input:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-.countdown{font-family:var(--mono);font-weight:600;color:var(--accent-dark)}
-.countdown.expired{color:var(--danger)}
 table{border-collapse:collapse;width:100%}
 th{font-size:11px;color:var(--muted);font-weight:600;text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);background:#f8faf9;white-space:nowrap}
 td{padding:9px 10px;border-bottom:1px solid #e8eeec;vertical-align:middle}
@@ -101,7 +99,7 @@ code{font-family:var(--mono);font-size:11px;background:#eef3f2;padding:1px 4px;b
           <button class="btn secondary small" id="tpl-fill-defaults">填入默认模板</button>
           <button class="btn secondary small" id="tpl-reset">清空并使用默认</button>
         </div>
-        <p class="note">模板只作用于你自己的订阅；保存时会校验占位符和 YAML 语法。修改模板后不需要重新续期，刷新订阅即可生效。</p>
+        <p class="note">模板只作用于你自己的订阅；保存时会校验占位符和 YAML 语法。修改模板后刷新订阅即可生效。</p>
       </div>
     </details>
   </div>
@@ -174,17 +172,11 @@ async function load(){
 
 function ensureTimers(){
   if (state.timer) return;
-  state.timer = setInterval(() => {
-    tickCountdown();
-    const left = state.sub ? state.sub.expires_at - Math.floor(Date.now()/1000) : 0;
-    if (left <= 0 && state.sub && state.sub.active) load();
-  }, 1000);
-  setInterval(() => { if (!$('#app').classList.contains('hidden')) load(); }, 30000);
+  state.timer = setInterval(() => { if (!$('#app').classList.contains('hidden')) load(); }, 30000);
 }
 
 function subActive(){
-  const s = state.sub;
-  return s && s.active && s.expires_at * 1000 > Date.now();
+  return !!(state.sub && state.sub.active);
 }
 
 function renderUABox(s){
@@ -210,7 +202,7 @@ function renderSub(){
     return `
       <div class="row">
         <h2 style="margin:0">我的订阅</h2>
-        <span class="small">剩余有效期 <span class="countdown" id="sub-countdown">--:--</span></span>
+        <span class="badge ok">长期有效</span>
       </div>
       <div class="small muted" style="margin-top:10px">订阅内容包含所有已启用节点的 VLESS+Reality 配置（离线或维护中的节点也会显示，请以客户端延迟测试结果为准）。节点名称后的 [1x] / [2x] 等表示该节点的计费倍率。</div>
       <div class="small muted" style="margin-top:10px">Clash / Mihomo：</div>
@@ -223,7 +215,6 @@ function renderSub(){
         <button class="btn small" id="copy-clash">复制 Clash 地址</button>
         <button class="btn secondary small" id="copy-surge">复制 Surge 地址</button>
         <button class="btn secondary small" id="copy-v2rayn">复制 v2rayN 地址</button>
-        <button class="btn secondary small" id="renew-btn">续期 30 分钟</button>
         <button class="btn secondary small" id="rotate-btn">重新生成订阅地址</button>
       </div>
       ${renderUABox(s)}`;
@@ -231,11 +222,10 @@ function renderSub(){
   return `
     <div class="row">
       <h2 style="margin:0">我的订阅</h2>
-      <span class="badge bad">已过期 / 未激活</span>
+      <span class="badge bad">不可用</span>
     </div>
-    <p class="note" style="margin-top:12px">订阅地址有效期为 30 分钟，且不会在这里长期展示。续期不会更换地址，只有点击“重新生成订阅地址”才会更换。</p>
+    <p class="note" style="margin-top:12px">账号被禁用或到期时无法拉取订阅。订阅地址长期有效，只有点击“重新生成订阅地址”才会更换。</p>
     <div class="actions">
-      <button class="btn" id="renew-btn">激活 / 续期 30 分钟</button>
       <button class="btn secondary" id="rotate-btn">重新生成订阅地址</button>
     </div>
     ${renderUABox(s)}`;
@@ -290,18 +280,10 @@ function render(){
     </div>`;
   bindSub();
   $('#refresh-btn').onclick = () => load();
-  tickCountdown();
 }
 
 function bindSub(){
-  const renew = $('#renew-btn'), rotate = $('#rotate-btn');
-  if (renew) renew.onclick = async () => {
-    try {
-      await api('/api/user/subscription/renew', {method:'POST'});
-      toast('订阅已续期 30 分钟');
-      await load();
-    } catch(e){ toast(e.message, true); }
-  };
+  const rotate = $('#rotate-btn');
   if (rotate) rotate.onclick = async () => {
     if (!confirm('重新生成后旧订阅地址立即失效，确定继续？')) return;
     try {
@@ -322,20 +304,6 @@ function bindSub(){
   if (copyClash) copyClash.onclick = () => navigator.clipboard.writeText($('#clash-url').textContent).then(()=>toast('已复制 Clash 地址')).catch(()=>toast('复制失败', true));
   if (copySurge) copySurge.onclick = () => navigator.clipboard.writeText($('#surge-url').textContent).then(()=>toast('已复制 Surge 地址')).catch(()=>toast('复制失败', true));
   if (copyV2rayn) copyV2rayn.onclick = () => navigator.clipboard.writeText($('#v2rayn-url').textContent).then(()=>toast('已复制 v2rayN 地址')).catch(()=>toast('复制失败', true));
-}
-
-function tickCountdown(){
-  const el = $('#sub-countdown');
-  if (!el || !state.sub) return;
-  const left = state.sub.expires_at - Math.floor(Date.now()/1000);
-  if (left <= 0) {
-    el.textContent = '已过期';
-    el.classList.add('expired');
-    if (state.sub.active) { state.sub.active = false; load(); }
-    return;
-  }
-  const m = Math.floor(left/60), s = left % 60;
-  el.textContent = `${m}:${String(s).padStart(2,'0')}`;
 }
 
 async function loadTemplates(){

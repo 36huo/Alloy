@@ -157,9 +157,6 @@ type User struct {
 	UpdatedAt     int64  `json:"updated_at"`
 }
 
-// SubscriptionTTL is how long a self-service subscription URL remains valid.
-const SubscriptionTTL = 30 * 60 // seconds
-
 type UserUsage struct {
 	Uplink   int64 `json:"uplink"`
 	Downlink int64 `json:"downlink"`
