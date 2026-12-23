@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -163,10 +164,18 @@ var subAIDomains = []string{
 
 func vlessLinks(nodes []model.Node, u *model.User) []string {
 	names := subProxyNames(nodes)
-	lines := make([]string, 0, len(nodes))
+	type namedNode struct {
+		node model.Node
+		name string
+	}
+	items := make([]namedNode, 0, len(nodes))
 	for i := range nodes {
-		n := nodes[i]
-		lines = append(lines, vlessLink(&n, names[i], u))
+		items = append(items, namedNode{node: nodes[i], name: names[i]})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].name < items[j].name })
+	lines := make([]string, 0, len(items))
+	for _, it := range items {
+		lines = append(lines, vlessLink(&it.node, it.name, u))
 	}
 	return lines
 }
