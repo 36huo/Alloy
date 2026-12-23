@@ -8,6 +8,10 @@
 #   - 在节点本地生成该 VPS 专属 api_token；
 #   - 输出面板添加节点所需的 API URL 和 api_token。
 #
+# 如果 alloy-agent 已经在运行，重复执行只会升级 alloy-agent 客户端，
+# 不会重新安装或重启 haproxy / Xray / shadow-tls / Caddy（可用
+# --reinstall-base 强制刷新基础组件与 HAProxy/Caddy 配置）。
+#
 # 示例：
 #   curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
 #     sudo ALLOY_CLUSTER_SECRET=<cluster_secret> bash -s --
@@ -28,6 +32,7 @@ USE_TLS=1
 AGENT_URL=""
 BASE_SCRIPT_URL=""
 SKIP_BASE=0
+REINSTALL_BASE=0
 FORCE=0
 
 usage() {
@@ -47,6 +52,7 @@ Options / environment:
   --agent-url URL           Override alloy-agent download URL
   --base-script-url URL     Override ubuntu-install-base.sh URL
   --skip-base               Skip base stack install
+  --reinstall-base          Re-run base stack install even if alloy-agent is running
   --force                   Rewrite /etc/alloy/agent.json even if it exists
   -h, --help                Show this help
 
@@ -210,6 +216,7 @@ while [[ $# -gt 0 ]]; do
     --agent-url) AGENT_URL="${2:-}"; shift 2 ;;
     --base-script-url) BASE_SCRIPT_URL="${2:-}"; shift 2 ;;
     --skip-base) SKIP_BASE=1; shift ;;
+    --reinstall-base) REINSTALL_BASE=1; shift ;;
     --force) FORCE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown argument: $1" ;;
@@ -257,7 +264,14 @@ if (( LISTEN_PORT < 1 || LISTEN_PORT > 65535 )); then
   die "invalid listen port: $LISTEN_PORT"
 fi
 
-if [[ "$SKIP_BASE" -eq 0 ]]; then
+AGENT_RUNNING=0
+if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet alloy-agent 2>/dev/null; then
+  AGENT_RUNNING=1
+fi
+
+if [[ "$AGENT_RUNNING" -eq 1 && "$REINSTALL_BASE" -eq 0 ]]; then
+  echo "[deploy] alloy-agent is already running; skipping base stack install, upgrading agent client only"
+elif [[ "$SKIP_BASE" -eq 0 ]]; then
   if ! command -v xray >/dev/null 2>&1 || ! command -v shadow-tls >/dev/null 2>&1 || \
      ! command -v haproxy >/dev/null 2>&1 || ! command -v caddy >/dev/null 2>&1 || \
      [[ ! -f /etc/systemd/system/xray.service ]] || \
@@ -312,36 +326,52 @@ if [[ ! "$AGENT_PORT" =~ ^[0-9]+$ ]]; then
   die "could not determine agent listen port from $LISTEN_EFFECTIVE"
 fi
 
-LAYOUT_DOMAIN=""
-if [[ "$USE_TLS" -eq 1 ]]; then
-  LAYOUT_DOMAIN="$CONTROL_DOMAIN"
+LAYOUT_READY=0
+if [[ -f /etc/haproxy/conf.d/alloy-control.cfg ]] && \
+   grep -q '^frontend alloy_in' /etc/haproxy/conf.d/alloy-control.cfg 2>/dev/null && \
+   grep -q 'alloy-routes.map' /etc/haproxy/conf.d/alloy-control.cfg 2>/dev/null && \
+   [[ -f /etc/haproxy/alloy-routes.map ]] && \
+   [[ -f /etc/systemd/system/haproxy.service.d/alloy.conf ]]; then
+  LAYOUT_READY=1
 fi
-ensure_haproxy_layout "$LAYOUT_DOMAIN"
-systemctl restart haproxy
 
-if [[ "$USE_TLS" -eq 1 ]]; then
-  echo "[deploy] configuring control endpoint https://${CONTROL_DOMAIN} -> 127.0.0.1:${AGENT_PORT} ..."
-  install -d -m 0755 /etc/caddy
-  install -d -m 0700 /var/lib/caddy /var/lib/caddy/data /var/lib/caddy/config
-  {
-    echo "{"
-    if [[ -n "$ACME_EMAIL" ]]; then
-      echo "    email ${ACME_EMAIL}"
-    fi
-    echo "    https_port 8443"
-    echo "    auto_https disable_redirects"
-    echo "}"
-    echo
-    echo "${CONTROL_DOMAIN} {"
-    echo "    reverse_proxy 127.0.0.1:${AGENT_PORT}"
-    echo "}"
-  } > /etc/caddy/Caddyfile
-  chmod 0644 /etc/caddy/Caddyfile
-  if ! /usr/local/bin/caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null; then
-    die "Caddyfile validation failed"
+if [[ "$AGENT_RUNNING" -eq 1 && "$REINSTALL_BASE" -eq 0 && "$LAYOUT_READY" -eq 1 ]]; then
+  echo "[deploy] keeping existing HAProxy/Caddy config (use --reinstall-base to refresh it)"
+else
+  if [[ "$AGENT_RUNNING" -eq 1 && "$REINSTALL_BASE" -eq 0 ]]; then
+    echo "[deploy] agent is running but HAProxy layout is outdated; refreshing HAProxy/Caddy layout only"
   fi
-  systemctl enable caddy >/dev/null 2>&1 || true
-  systemctl restart caddy
+  LAYOUT_DOMAIN=""
+  if [[ "$USE_TLS" -eq 1 ]]; then
+    LAYOUT_DOMAIN="$CONTROL_DOMAIN"
+  fi
+  ensure_haproxy_layout "$LAYOUT_DOMAIN"
+  systemctl restart haproxy
+
+  if [[ "$USE_TLS" -eq 1 ]]; then
+    echo "[deploy] configuring control endpoint https://${CONTROL_DOMAIN} -> 127.0.0.1:${AGENT_PORT} ..."
+    install -d -m 0755 /etc/caddy
+    install -d -m 0700 /var/lib/caddy /var/lib/caddy/data /var/lib/caddy/config
+    {
+      echo "{"
+      if [[ -n "$ACME_EMAIL" ]]; then
+        echo "    email ${ACME_EMAIL}"
+      fi
+      echo "    https_port 8443"
+      echo "    auto_https disable_redirects"
+      echo "}"
+      echo
+      echo "${CONTROL_DOMAIN} {"
+      echo "    reverse_proxy 127.0.0.1:${AGENT_PORT}"
+      echo "}"
+    } > /etc/caddy/Caddyfile
+    chmod 0644 /etc/caddy/Caddyfile
+    if ! /usr/local/bin/caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null; then
+      die "Caddyfile validation failed"
+    fi
+    systemctl enable caddy >/dev/null 2>&1 || true
+    systemctl restart caddy
+  fi
 fi
 
 case "$(uname -m)" in

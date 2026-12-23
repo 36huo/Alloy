@@ -68,7 +68,9 @@ curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
 
 之后在 Controller 面板“节点”里添加这台 VPS：填公网地址、端口、Reality/ShadowTLS SNI、API 地址（填脚本打印的 `https://<ip>.nip.io`）以及脚本打印的 `api_token`。Controller 用 `Authorization: Bearer <api_token>` 连接节点，首次连接时带上分配的 `node_id` 和 Controller Ed25519 公钥；节点验证 token 后绑定 `node_id`、固定 Controller 公钥，后续配置由 Controller 私钥签名、节点公钥验签。`cluster_secret` 不再用于节点管理 API，仅用于节点间账本同步。
 
-可选参数：`--control-domain <域名>`、`--public-ip <IPv4>`、`--acme-email <邮箱>`、`--listen ADDR`、`--no-tls`（禁用 Caddy/HTTPS，回退 HTTP 直连 `0.0.0.0:8848`，用于局域网测试）、`--skip-base`、`--force`（重新生成 agent.json 与 api_token，重装时使用新的 `cluster_secret`）。
+重复执行该命令时，如果检测到 `alloy-agent` 服务已经在运行，会跳过 haproxy / Xray / shadow-tls / Caddy 的安装；如果节点已是新版 HAProxy 分文件布局，也不会刷新 HAProxy/Caddy 配置，只下载并重启新版 `alloy-agent` 客户端（保留原 `agent.json` 与 `api_token`）。旧布局节点首次运行会自动补一次 HAProxy/Caddy 布局迁移。
+
+可选参数：`--control-domain <域名>`、`--public-ip <IPv4>`、`--acme-email <邮箱>`、`--listen ADDR`、`--no-tls`（禁用 Caddy/HTTPS，回退 HTTP 直连 `0.0.0.0:8848`，用于局域网测试）、`--skip-base`、`--reinstall-base`（即使 Agent 已在运行也重新安装/刷新基础组件和 HAProxy/Caddy 配置）、`--force`（重新生成 agent.json 与 api_token，重装时使用新的 `cluster_secret`）。
 
 注意：节点需要公网 IPv4 且 443 可达；`--no-tls` 模式不需要公网证书，但 API 为明文 HTTP。
 
