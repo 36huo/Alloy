@@ -298,10 +298,10 @@ async function renderOverview(root){
           <div class="nic"><span>${n.online?'agent 在线':'等待 agent'}</span><span>${n.active_users} 用户</span></div>
         </div>`).join('') : `<div class="empty" style="flex:1">还没有节点。先添加一台 VPS。</div>`}
     </div>
-    <div class="section-head"><h2>最近创建的用户</h2><button class="btn secondary small" onclick="location.hash='#/users'">管理用户</button></div>
+    <div class="section-head"><h2>本周期流量 Top 10 用户</h2><button class="btn secondary small" onclick="location.hash='#/users'">管理用户</button></div>
     <div class="panel table-wrap">
       <table><thead><tr><th>用户</th><th>状态</th><th>本账期流量</th><th>配额</th><th>下次重置</th></tr></thead><tbody>
-      ${users.slice().reverse().slice(0,6).map(u => `<tr>
+      ${users.slice().sort((a,b) => (Number(b.used_bytes)||0) - (Number(a.used_bytes)||0) || String(a.username).localeCompare(String(b.username))).slice(0,10).map(u => `<tr>
         <td><strong>${esc(u.username)}</strong> ${u.remark?`<span class="muted small">${esc(u.remark)}</span>`:''}</td>
         <td>${u.blocked?`<span class="badge bad">${esc(reasonText(u.block_reason))}</span>`:'<span class="badge ok">正常</span>'}</td>
         <td class="mono">${fmtBytes(u.used_bytes)}</td>
