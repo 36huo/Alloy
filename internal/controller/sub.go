@@ -75,18 +75,31 @@ func (s *Server) setSubHeaders(w http.ResponseWriter, u *model.User, filename st
 }
 
 // usableNodes returns all enabled nodes for subscriptions. Offline, drained
-// and manual-drain nodes are intentionally included so clients keep seeing the
-// full node list and can pick working nodes by latency testing themselves.
-func (s *Server) usableNodes(_ time.Time) ([]model.Node, error) {
+// and manual-drain nodes are intentionally included with a status emoji so
+// clients keep seeing the full node list and can pick working nodes themselves.
+func (s *Server) usableNodes(now time.Time) ([]model.Node, error) {
 	nodes, err := s.store.ListNodes()
+	if err != nil {
+		return nil, err
+	}
+	statuses, err := s.store.ListNodeStatuses()
 	if err != nil {
 		return nil, err
 	}
 	out := make([]model.Node, 0, len(nodes))
 	for _, n := range nodes {
-		if n.Enabled {
-			out = append(out, n)
+		if !n.Enabled {
+			continue
 		}
+		emoji := "❌"
+		if st, ok := statuses[n.ID]; ok {
+			online := st.LastSeen > 0 && now.Unix()-st.LastSeen <= 60
+			if online && !st.Drained && !n.ManualDrain {
+				emoji = "✅"
+			}
+		}
+		n.SubStatusEmoji = emoji
+		out = append(out, n)
 	}
 	return out, nil
 }
@@ -143,6 +156,9 @@ func subProxyNames(nodes []model.Node) []string {
 			name = fmt.Sprintf("%s-%d%s", base, n.ID, label)
 		}
 		used[name] = true
+		if n.SubStatusEmoji != "" {
+			name += " " + n.SubStatusEmoji
+		}
 		names[i] = name
 	}
 	return names

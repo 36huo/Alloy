@@ -256,6 +256,13 @@ func (m *Mock) AddUser(_ context.Context, tag string, spec UserSpec) error {
 	return nil
 }
 
+func (m *Mock) GetUserSpec(_ context.Context, tag, email string) (UserSpec, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	spec, ok := m.users[tag][email]
+	return spec, ok
+}
+
 func (m *Mock) RemoveUser(_ context.Context, tag, email string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

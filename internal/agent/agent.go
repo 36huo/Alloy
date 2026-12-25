@@ -759,6 +759,35 @@ func (a *Agent) computeDesired(cfg *model.ConfigPayload, draining bool, now time
 	return out
 }
 
+func userSpecFingerprint(spec xrayapi.UserSpec) string {
+	return spec.Protocol + "|" + spec.UUID + "|" + spec.Flow + "|" + spec.SSKey
+}
+
+func appliedUserKey(tag, email string) string { return tag + "|" + email }
+
+func (a *Agent) appliedFingerprint(tag, email string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.st.AppliedUsers == nil {
+		return ""
+	}
+	return a.st.AppliedUsers[appliedUserKey(tag, email)]
+}
+
+func (a *Agent) setAppliedFingerprint(tag, email, fp string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.st.AppliedUsers == nil {
+		a.st.AppliedUsers = map[string]string{}
+	}
+	key := appliedUserKey(tag, email)
+	if fp == "" {
+		delete(a.st.AppliedUsers, key)
+		return
+	}
+	a.st.AppliedUsers[key] = fp
+}
+
 func (a *Agent) syncUsers(ctx context.Context, users []model.DesiredUser) (int, bool, string) {
 	reality := map[string]xrayapi.UserSpec{}
 	ss := map[string]xrayapi.UserSpec{}
@@ -772,6 +801,7 @@ func (a *Agent) syncUsers(ctx context.Context, users []model.DesiredUser) (int, 
 	}
 	var msgs []string
 	ok := true
+	stateChanged := false
 	for _, job := range []struct {
 		tag     string
 		desired map[string]xrayapi.UserSpec
@@ -796,21 +826,60 @@ func (a *Agent) syncUsers(ctx context.Context, users []model.DesiredUser) (int, 
 				rcancel()
 				if err != nil && !xrayapi.IsNotFound(err) {
 					msgs = append(msgs, fmt.Sprintf("remove %s/%s: %v", job.tag, email, err))
+					ok = false
+				} else if a.appliedFingerprint(job.tag, email) != "" {
+					a.setAppliedFingerprint(job.tag, email, "")
+					stateChanged = true
 				}
 			}
 		}
 		for email, spec := range job.desired {
-			if actualSet[email] {
+			fp := userSpecFingerprint(spec)
+			if actualSet[email] && a.appliedFingerprint(job.tag, email) == fp {
 				continue
+			}
+			// Credentials changed (e.g. UUID/SSKey rotated) or the applied
+			// fingerprint is unknown: remove the old user and add the new one.
+			if actualSet[email] {
+				rctx, rcancel := context.WithTimeout(ctx, 5*time.Second)
+				err := a.backend.RemoveUser(rctx, job.tag, email)
+				rcancel()
+				if err != nil && !xrayapi.IsNotFound(err) {
+					msgs = append(msgs, fmt.Sprintf("remove %s/%s before update: %v", job.tag, email, err))
+					ok = false
+					continue
+				}
 			}
 			actx, acancel := context.WithTimeout(ctx, 5*time.Second)
 			err := a.backend.AddUser(actx, job.tag, spec)
 			acancel()
-			if err != nil && !xrayapi.IsAlreadyExists(err) {
+			if xrayapi.IsAlreadyExists(err) {
+				// Stale listing: replace it once so the new credentials win.
+				rctx, rcancel := context.WithTimeout(ctx, 5*time.Second)
+				rerr := a.backend.RemoveUser(rctx, job.tag, email)
+				rcancel()
+				if rerr != nil && !xrayapi.IsNotFound(rerr) {
+					msgs = append(msgs, fmt.Sprintf("remove %s/%s retry: %v", job.tag, email, rerr))
+					ok = false
+					continue
+				}
+				actx, acancel = context.WithTimeout(ctx, 5*time.Second)
+				err = a.backend.AddUser(actx, job.tag, spec)
+				acancel()
+			}
+			if err != nil {
 				msgs = append(msgs, fmt.Sprintf("add %s/%s: %v", job.tag, email, err))
 				ok = false
+				continue
+			}
+			if a.appliedFingerprint(job.tag, email) != fp {
+				a.setAppliedFingerprint(job.tag, email, fp)
+				stateChanged = true
 			}
 		}
+	}
+	if stateChanged {
+		a.persist()
 	}
 	msg := ""
 	if len(msgs) > 0 {

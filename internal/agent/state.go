@@ -29,11 +29,15 @@ type persistedState struct {
 	NodeQuotaTx         uint64                     `json:"node_quota_tx,omitempty"`
 	Draining            bool                       `json:"draining,omitempty"`
 	StaticHash          string                     `json:"static_hash,omitempty"`
+	AppliedUsers        map[string]string          `json:"applied_users,omitempty"`
 }
 
 func (p *persistedState) normalize() {
 	if p.LastStats == nil {
 		p.LastStats = map[string]model.UserUsage{}
+	}
+	if p.AppliedUsers == nil {
+		p.AppliedUsers = map[string]string{}
 	}
 }
 

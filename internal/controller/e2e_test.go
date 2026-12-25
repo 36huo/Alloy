@@ -712,6 +712,14 @@ rules:
 	if len(adminDetail.UsageByNode) != 1 || adminDetail.UsageByNode[0].NodeID != nodeResp.Node.ID || adminDetail.UsageByNode[0].Total <= 0 {
 		t.Fatalf("admin detail per-node usage unexpected: %+v", adminDetail.UsageByNode)
 	}
+	waitFor(t, 4*time.Second, "agent applies rotated UUID/SSKey", func() bool {
+		r, ok := mock.GetUserSpec(context.Background(), model.RealityInboundTag, model.RealityEmail(bobID))
+		if !ok || r.UUID != adminDetail.User.UUID {
+			return false
+		}
+		ss, ok := mock.GetUserSpec(context.Background(), model.SSInboundTag, model.SSEmail(bobID))
+		return ok && ss.SSKey == adminDetail.User.SSKey
+	})
 	// Admin credential reset rotates UUID, SSKey and sub token as well.
 	oldUUID, oldSSKey, oldToken := adminDetail.User.UUID, adminDetail.User.SSKey, adminDetail.User.SubToken
 	if code := api.do("POST", "/api/users/"+itoa(bobID)+"/reset-credentials", nil, nil); code != 200 {
@@ -723,6 +731,10 @@ rules:
 	if adminDetail.User.UUID == oldUUID || adminDetail.User.SSKey == oldSSKey || adminDetail.User.SubToken == oldToken {
 		t.Fatalf("admin reset did not rotate all credentials")
 	}
+	waitFor(t, 4*time.Second, "agent applies admin-reset UUID/SSKey", func() bool {
+		r, ok := mock.GetUserSpec(context.Background(), model.RealityInboundTag, model.RealityEmail(bobID))
+		return ok && r.UUID == adminDetail.User.UUID
+	})
 
 	// User portal page is served.
 	resp, err = http.Get(ts.URL + "/user")

@@ -51,6 +51,7 @@ type Node struct {
 	ProviderDrainPercent int              `json:"provider_drain_percent"`
 	UserBillingFactor    int              `json:"user_billing_factor"`
 	ManualDrain          bool             `json:"manual_drain"`
+	SubStatusEmoji       string           `json:"-"`
 	CreatedAt            int64            `json:"created_at"`
 	UpdatedAt            int64            `json:"updated_at"`
 }
