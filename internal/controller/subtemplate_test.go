@@ -69,3 +69,12 @@ func TestSubProxyNamesStatusEmoji(t *testing.T) {
 		t.Fatalf("unexpected proxy names: %#v", names)
 	}
 }
+
+func TestVlessLinkFragmentSpaces(t *testing.T) {
+	n := &model.Node{ID: 1, Name: "us-1", PublicHost: "203.0.113.1", PublicPort: 443, RealitySNI: "a.example.com", RealityPublicKey: "pk1", RealityShortID: "01", ProviderCountMode: "both", SubStatusEmoji: "✅"}
+	u := &model.User{ID: 1, UUID: "00000000-0000-0000-0000-000000000001"}
+	link := vlessLink(n, "vless@us-1[2x] ✅", u)
+	if strings.Contains(link, "+%E2%9C%85") || !strings.Contains(link, "%20%E2%9C%85") {
+		t.Fatalf("space before emoji should be percent-encoded, got %s", link)
+	}
+}

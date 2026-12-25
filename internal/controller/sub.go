@@ -124,7 +124,8 @@ func vlessLink(n *model.Node, name string, u *model.User) string {
 	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
 		host = "[" + host + "]"
 	}
-	return fmt.Sprintf("vless://%s@%s:%d?%s#%s", u.UUID, host, port, q.Encode(), url.QueryEscape(name))
+	frag := strings.ReplaceAll(url.QueryEscape(name), "+", "%20")
+	return fmt.Sprintf("vless://%s@%s:%d?%s#%s", u.UUID, host, port, q.Encode(), frag)
 }
 
 func sanitizeProxyName(s string) string {
