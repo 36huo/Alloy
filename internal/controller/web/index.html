@@ -295,7 +295,7 @@ async function renderOverview(root){
           <div class="row1"><span class="name">${esc(n.name)}</span><span class="dot ${n.online?'on':'off'}" title="${n.online?'在线':'离线'}"></span></div>
           <div class="host">${esc(n.public_host)}:${n.public_port}</div>
           <div class="nic"><span>↓ ${fmtBytes(n.nic_rx_cycle)}</span><span>↑ ${fmtBytes(n.nic_tx_cycle)}</span></div>
-          <div class="nic"><span>${n.online?'agent 在线':'等待 agent'}</span><span>${n.active_users} 用户</span></div>
+          <div class="nic"><span>${n.online?`agent ${esc((n.status&&n.status.agent_version)||'')}`:'等待 agent'}</span><span>${n.active_users} 用户</span></div>
         </div>`).join('') : `<div class="empty" style="flex:1">还没有节点。先添加一台 VPS。</div>`}
     </div>
     <div class="section-head"><h2>本周期流量 Top 10 用户</h2><button class="btn secondary small" onclick="location.hash='#/users'">管理用户</button></div>
@@ -412,6 +412,7 @@ async function renderNodes(root){
         <td class="small"><div>Reality: <span class="mono">${esc(n.reality_sni)}</span></div><div>ShadowTLS: <span class="mono">${esc(n.shadowtls_sni)}</span></div></td>
         <td>
           <div><span class="badge ${n.online?'ok':''}"><span class="dot ${n.online?'on':''}"></span>${n.online?'在线':'离线'}</span></div>
+          ${n.status && n.status.agent_version ? `<div class="small muted" style="margin-top:4px">Agent <span class="mono">${esc(n.status.agent_version)}</span></div>`:''}
           ${n.status && n.status.message ? `<div class="small muted" style="margin-top:4px;max-width:220px;word-break:break-word">${esc(n.status.message)}</div>`:''}
           ${n.enabled?'':'<div class="badge bad" style="margin-top:4px">节点已禁用</div>'}
           ${n.manual_drain?'<div class="badge warn" style="margin-top:4px">手工 Drain</div>':''}
@@ -445,7 +446,7 @@ async function renderNodes(root){
   });
   $$('[data-del]', root).forEach(b => b.onclick = async () => {
     const n = nodes.find(x => x.id == b.dataset.del);
-    if (!confirm(`删除节点 ${n.name}？其流量记录也会被删除。`)) return;
+    if (!confirm(`删除节点 ${n.name}？节点配置和状态会被删除；已经合并到账本的流量统计仍会保留，并在用户详情中显示为已删除节点。`)) return;
     try { await api(`/api/nodes/${n.id}`, {method:'DELETE'}); toast('节点已删除'); render(); } catch(e){ toast(e.message, true); }
   });
   $$('[data-bundle]', root).forEach(b => b.onclick = async () => {
