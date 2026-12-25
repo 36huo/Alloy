@@ -629,6 +629,72 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+type batchUserRequest struct {
+	IDs        []int64 `json:"ids"`
+	Enabled    *bool   `json:"enabled"`
+	QuotaBytes *int64  `json:"quota_bytes"`
+	ExpiresAt  *int64  `json:"expires_at"`
+}
+
+func (s *Server) handleBatchUpdateUsers(w http.ResponseWriter, r *http.Request) {
+	var req batchUserRequest
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if len(req.IDs) == 0 {
+		writeErr(w, http.StatusBadRequest, "ids is required")
+		return
+	}
+	if req.Enabled == nil && req.QuotaBytes == nil && req.ExpiresAt == nil {
+		writeErr(w, http.StatusBadRequest, "nothing to update")
+		return
+	}
+	if req.QuotaBytes != nil && *req.QuotaBytes < 0 {
+		writeErr(w, http.StatusBadRequest, "quota_bytes must be >= 0")
+		return
+	}
+	if req.ExpiresAt != nil && *req.ExpiresAt < 0 {
+		writeErr(w, http.StatusBadRequest, "expires_at must be >= 0")
+		return
+	}
+	seen := map[int64]bool{}
+	updated := 0
+	for _, id := range req.IDs {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		u, err := s.store.GetUser(id)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if u == nil {
+			continue
+		}
+		if req.Enabled != nil {
+			u.Enabled = *req.Enabled
+		}
+		if req.QuotaBytes != nil {
+			u.QuotaBytes = *req.QuotaBytes
+		}
+		if req.ExpiresAt != nil {
+			u.ExpiresAt = *req.ExpiresAt
+		}
+		if err := s.store.UpdateUser(u); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		updated++
+	}
+	if updated > 0 {
+		s.bumpConfigVersion()
+		s.store.AddAudit(adminFrom(r).Username, "user.batch_update", fmt.Sprintf("updated %d users", updated))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "updated": updated})
+}
+
 func (s *Server) handleResetUserCredentials(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {

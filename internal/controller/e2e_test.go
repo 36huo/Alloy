@@ -836,6 +836,31 @@ rules:
 		r, _ := mock2.ListUsers(context.Background(), model.RealityInboundTag)
 		return len(r) == 1 && r[0] == model.RealityEmail(bobID)
 	})
+
+	// Batch update users: quota, expiry and enabled state.
+	var batchResp struct {
+		Updated int `json:"updated"`
+	}
+	if code := api.do("POST", "/api/users/batch", map[string]any{
+		"ids":         []int64{aliceID, bobID},
+		"enabled":     false,
+		"quota_bytes": int64(123456789),
+		"expires_at":  int64(2000000000),
+	}, &batchResp); code != 200 || batchResp.Updated != 2 {
+		t.Fatalf("batch update: code=%d resp=%+v", code, batchResp)
+	}
+	var afterBatch []model.UserView
+	if code := api.do("GET", "/api/users", nil, &afterBatch); code != 200 {
+		t.Fatalf("list users after batch: %d", code)
+	}
+	for _, v := range afterBatch {
+		if v.ID != aliceID && v.ID != bobID {
+			continue
+		}
+		if v.Enabled || v.QuotaBytes != 123456789 || v.ExpiresAt != 2000000000 {
+			t.Fatalf("batch update not applied to user %d: %+v", v.ID, v.User)
+		}
+	}
 }
 
 func itoa(v int64) string {

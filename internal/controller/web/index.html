@@ -83,6 +83,9 @@ code{font-family:var(--mono);font-size:11px;background:#eef3f2;padding:1px 4px;b
 .table-wrap{overflow-x:auto}
 table{border-collapse:collapse;width:100%}
 th{font-size:11px;color:var(--muted);font-weight:600;text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);background:#f8faf9;white-space:nowrap}
+th.sortable{cursor:pointer;user-select:none}
+th.sortable:hover{color:var(--ink)}
+th .sort-arrow{font-size:9px;margin-left:2px}
 td{padding:10px 12px;border-bottom:1px solid #e8eeec;vertical-align:middle}
 tr:last-child td{border-bottom:0}
 td.mono,.mono{font-family:var(--mono);font-size:12px}
@@ -199,6 +202,27 @@ const reasonText = r => ({disabled:'已禁用', expired:'已到期', quota_excee
 const GB = 1024*1024*1024;
 
 const state = { me:null, view:'overview', data:{}, rendering:false };
+let nodeSort = {key:'', dir:1};
+let userSort = {key:'', dir:1};
+let selectedUsers = new Set();
+
+function sortArrow(sortState, key){ return sortState.key === key ? (sortState.dir > 0 ? '▲' : '▼') : ''; }
+function sortItems(items, sortState, getters){
+  if (!sortState.key) return items.slice();
+  const get = getters[sortState.key] || (x => x[sortState.key]);
+  return items.slice().sort((a,b) => {
+    const av = get(a), bv = get(b);
+    if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * sortState.dir;
+    return String(av ?? '').localeCompare(String(bv ?? ''), 'zh-CN') * sortState.dir;
+  });
+}
+function toggleSort(sortState, key){
+  if (sortState.key === key) sortState.dir *= -1;
+  else { sortState.key = key; sortState.dir = 1; }
+  render();
+}
+function toggleNodeSort(key){ toggleSort(nodeSort, key); }
+function toggleUserSort(key){ toggleSort(userSort, key); }
 
 function toast(msg, isErr=false){
   const el = document.createElement('div');
@@ -400,14 +424,28 @@ function readNodeForm(form, isEdit){
 
 async function renderNodes(root){
   const nodes = await api('/api/nodes');
+  const sortedNodes = sortItems(nodes, nodeSort, {
+    name: n => String(n.name || '').toLowerCase(),
+    sni: n => (String(n.reality_sni || '') + ' ' + String(n.shadowtls_sni || '')).toLowerCase(),
+    status: n => n.online ? ((n.drained || n.manual_drain) ? 1 : 0) : 2,
+    users: n => Number(n.active_users) || 0,
+    nic: n => (Number(n.nic_rx_cycle) || 0) + (Number(n.nic_tx_cycle) || 0),
+  });
   root.innerHTML = `
     <div class="toolbar">
       <div class="sub">HAProxy 按 SNI 分流到 Xray Reality 与 ShadowTLS；用户由 agent 通过 Xray API 热管理。</div>
       <button class="btn" id="add-node">添加节点</button>
     </div>
     <div class="panel table-wrap">
-      <table><thead><tr><th>节点</th><th>SNI 路由</th><th>状态</th><th>用户</th><th>网卡流量（本周期）</th><th>操作</th></tr></thead><tbody>
-      ${nodes.map(n => `<tr>
+      <table><thead><tr>
+        <th class="sortable" onclick="toggleNodeSort('name')">节点<span class="sort-arrow">${sortArrow(nodeSort,'name')}</span></th>
+        <th class="sortable" onclick="toggleNodeSort('sni')">SNI 路由<span class="sort-arrow">${sortArrow(nodeSort,'sni')}</span></th>
+        <th class="sortable" onclick="toggleNodeSort('status')">状态<span class="sort-arrow">${sortArrow(nodeSort,'status')}</span></th>
+        <th class="sortable" onclick="toggleNodeSort('users')">用户<span class="sort-arrow">${sortArrow(nodeSort,'users')}</span></th>
+        <th class="sortable" onclick="toggleNodeSort('nic')">网卡流量（本周期）<span class="sort-arrow">${sortArrow(nodeSort,'nic')}</span></th>
+        <th>操作</th>
+      </tr></thead><tbody>
+      ${sortedNodes.map(n => `<tr>
         <td><strong>${esc(n.name)}</strong><div class="mono small muted">${esc(n.public_host)}:${n.public_port}</div><div class="small muted">计费 ${esc((n.user_billing_factor>0?n.user_billing_factor:(n.provider_count_mode==='tx'||n.provider_count_mode==='rx'?100:200))/100)}x</div></td>
         <td class="small"><div>Reality: <span class="mono">${esc(n.reality_sni)}</span></div><div>ShadowTLS: <span class="mono">${esc(n.shadowtls_sni)}</span></div></td>
         <td>
@@ -570,17 +608,39 @@ function readUserForm(form){
 
 async function renderUsers(root){
   const users = await api('/api/users');
+  selectedUsers = new Set([...selectedUsers].filter(id => users.some(u => u.id === id)));
+  const sortedUsers = sortItems(users, userSort, {
+    id: u => Number(u.id) || 0,
+    username: u => String(u.username || '').toLowerCase(),
+    status: u => u.blocked ? 1 : 0,
+    used: u => Number(u.used_bytes) || 0,
+    reset: u => Number(u.next_reset) || 0,
+    expires: u => Number(u.expires_at) || 0,
+  });
   root.innerHTML = `
     <div class="toolbar">
-      <div class="sub">每个用户拥有独立 UUID 与 SS2022 密钥；超额、到期或禁用后 agent 会在数秒内将其从节点移除。</div>
-      <button class="btn" id="add-user">添加用户</button>
+      <div class="sub">每个用户拥有独立 UUID 与 SS2022 密钥；超额、到期或禁用后 agent 会在数秒内将其从节点移除。 <span id="batch-info" class="muted"></span></div>
+      <div class="actions" style="align-items:center">
+        <button class="btn secondary" id="batch-edit" disabled>批量编辑</button>
+        <button class="btn" id="add-user">添加用户</button>
+      </div>
     </div>
     <div class="panel table-wrap">
-      <table><thead><tr><th>ID</th><th>用户</th><th>状态</th><th>本账期流量 / 配额</th><th>重置</th><th>到期</th><th>操作</th></tr></thead><tbody>
-      ${users.map(u => {
+      <table><thead><tr>
+        <th style="width:30px"><input type="checkbox" id="user-check-all" title="全选"></th>
+        <th class="sortable" onclick="toggleUserSort('id')">ID<span class="sort-arrow">${sortArrow(userSort,'id')}</span></th>
+        <th class="sortable" onclick="toggleUserSort('username')">用户<span class="sort-arrow">${sortArrow(userSort,'username')}</span></th>
+        <th class="sortable" onclick="toggleUserSort('status')">状态<span class="sort-arrow">${sortArrow(userSort,'status')}</span></th>
+        <th class="sortable" onclick="toggleUserSort('used')">本账期流量 / 配额<span class="sort-arrow">${sortArrow(userSort,'used')}</span></th>
+        <th class="sortable" onclick="toggleUserSort('reset')">重置<span class="sort-arrow">${sortArrow(userSort,'reset')}</span></th>
+        <th class="sortable" onclick="toggleUserSort('expires')">到期<span class="sort-arrow">${sortArrow(userSort,'expires')}</span></th>
+        <th>操作</th>
+      </tr></thead><tbody>
+      ${sortedUsers.map(u => {
         const pct = u.quota_bytes ? Math.min(100, u.used_bytes / u.quota_bytes * 100) : 0;
         const barCls = u.block_reason==='quota_exceeded' ? 'bad' : pct >= 80 ? 'warn' : '';
         return `<tr>
+        <td><input type="checkbox" data-select="${u.id}" ${selectedUsers.has(u.id)?'checked':''}></td>
         <td class="mono muted">#${u.id}</td>
         <td><strong>${esc(u.username)}</strong>${u.remark?`<div class="small muted">${esc(u.remark)}</div>`:''}</td>
         <td>${u.blocked?`<span class="badge bad">${esc(reasonText(u.block_reason))}</span>`:'<span class="badge ok">正常</span>'}</td>
@@ -594,17 +654,85 @@ async function renderUsers(root){
           <button class="btn secondary small" data-edit="${u.id}">编辑</button>
           <button class="btn danger small" data-del="${u.id}">删除</button>
         </div></td>
-      </tr>`; }).join('') || `<tr><td colspan="7"><div class="empty"><strong>还没有用户</strong>添加第一个用户后即可生成订阅链接。</div></td></tr>`}
+      </tr>`; }).join('') || `<tr><td colspan="8"><div class="empty"><strong>还没有用户</strong>添加第一个用户后即可生成订阅链接。</div></td></tr>`}
       </tbody></table>
     </div>`;
+  const allIds = users.map(u => u.id);
+  const checkAll = $('#user-check-all');
+  const refreshBatchUI = () => {
+    const n = selectedUsers.size;
+    if ($('#batch-info')) $('#batch-info').textContent = n ? `已选择 ${n} 个用户` : '';
+    if ($('#batch-edit')) $('#batch-edit').disabled = n === 0;
+    if (checkAll) {
+      const selectedAll = allIds.filter(id => selectedUsers.has(id)).length;
+      checkAll.checked = selectedAll > 0 && selectedAll === allIds.length;
+      checkAll.indeterminate = selectedAll > 0 && selectedAll < allIds.length;
+    }
+  };
+  if (checkAll) checkAll.onchange = () => {
+    if (checkAll.checked) allIds.forEach(id => selectedUsers.add(id));
+    else selectedUsers.clear();
+    render();
+  };
+  $$('[data-select]', root).forEach(cb => cb.onchange = () => {
+    const id = Number(cb.dataset.select);
+    if (cb.checked) selectedUsers.add(id); else selectedUsers.delete(id);
+    refreshBatchUI();
+  });
+  refreshBatchUI();
+  $('#batch-edit').onclick = () => openBatchUserModal();
   $('#add-user').onclick = () => openUserForm(null);
   $$('[data-edit]', root).forEach(b => b.onclick = () => openUserForm(users.find(u => u.id == b.dataset.edit)));
   $$('[data-detail]', root).forEach(b => b.onclick = () => openUserDetail(b.dataset.detail));
   $$('[data-del]', root).forEach(b => b.onclick = async () => {
     const u = users.find(x => x.id == b.dataset.del);
     if (!confirm(`删除用户 ${u.username}？其流量记录也会被删除。`)) return;
-    try { await api(`/api/users/${u.id}`, {method:'DELETE'}); toast('用户已删除'); render(); } catch(e){ toast(e.message, true); }
+    try { await api(`/api/users/${u.id}`, {method:'DELETE'}); selectedUsers.delete(u.id); toast('用户已删除'); render(); } catch(e){ toast(e.message, true); }
   });
+}
+
+function openBatchUserModal(){
+  const ids = [...selectedUsers];
+  if (!ids.length) return;
+  const root = openModal(`批量编辑用户（${ids.length} 个）`, `
+    <form id="batch-form">
+      <div class="field"><label>流量配额 (GB)</label><input name="quota_gb" type="number" min="0" step="0.01" placeholder="留空不修改；填 0 表示不限"><span class="hint">将覆盖所选用户的当前流量配额</span></div>
+      <div class="field"><label>到期日期</label><input name="expires" type="date"><label class="check" style="margin-top:6px;margin-bottom:0"><input type="checkbox" name="clear_expires"> 设为永不过期</label><span class="hint">日期留空且不勾选则保持不变</span></div>
+      <div class="field"><label>状态</label><select name="enabled"><option value="">不修改</option><option value="true">启用</option><option value="false">禁用</option></select></div>
+    </form>`,
+    `<button class="btn secondary" type="button" onclick="closeModal()">取消</button><button class="btn" type="submit" form="batch-form">应用修改</button>`);
+  const form = $('#batch-form', root);
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const payload = {ids};
+    const q = fd.get('quota_gb');
+    if (q !== null && String(q).trim() !== '') {
+      const n = Number(q);
+      if (!Number.isFinite(n) || n < 0) { toast('流量配额必须是非负数字', true); return; }
+      payload.quota_bytes = Math.round(n * GB);
+    }
+    if (fd.get('clear_expires')) {
+      payload.expires_at = 0;
+    } else {
+      const exp = fd.get('expires');
+      if (exp) payload.expires_at = Math.floor(new Date(exp + 'T23:59:59').getTime() / 1000);
+    }
+    const en = fd.get('enabled');
+    if (en === 'true') payload.enabled = true;
+    else if (en === 'false') payload.enabled = false;
+    if (payload.quota_bytes === undefined && payload.expires_at === undefined && payload.enabled === undefined) {
+      toast('请至少设置一项修改', true);
+      return;
+    }
+    try {
+      const r = await api('/api/users/batch', {method:'POST', body: payload});
+      toast(`已批量更新 ${r.updated || 0} 个用户`);
+      selectedUsers.clear();
+      closeModal();
+      render();
+    } catch(err){ toast(err.message, true); }
+  };
 }
 
 function openUserForm(user){

@@ -138,6 +138,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/users/{id}", s.requireAdmin(s.handleUpdateUser))
 	s.mux.HandleFunc("DELETE /api/users/{id}", s.requireAdmin(s.handleDeleteUser))
 	s.mux.HandleFunc("POST /api/users/{id}/reset-credentials", s.requireAdmin(s.handleResetUserCredentials))
+	s.mux.HandleFunc("POST /api/users/batch", s.requireAdmin(s.handleBatchUpdateUsers))
 	s.mux.HandleFunc("GET /api/settings", s.requireAdmin(s.handleGetSettings))
 	s.mux.HandleFunc("PUT /api/settings", s.requireAdmin(s.handleUpdateSettings))
 	s.mux.HandleFunc("GET /api/templates", s.requireAdmin(s.handleAdminGetTemplates))
