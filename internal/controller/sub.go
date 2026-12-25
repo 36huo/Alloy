@@ -91,7 +91,7 @@ func (s *Server) usableNodes(now time.Time) ([]model.Node, error) {
 		if !n.Enabled {
 			continue
 		}
-		emoji := "❌"
+		emoji := "❎"
 		if st, ok := statuses[n.ID]; ok {
 			online := st.LastSeen > 0 && now.Unix()-st.LastSeen <= 60
 			if online && !st.Drained && !n.ManualDrain {

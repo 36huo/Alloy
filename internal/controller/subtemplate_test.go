@@ -62,10 +62,10 @@ func TestVlessLinksSortedByProxyName(t *testing.T) {
 func TestSubProxyNamesStatusEmoji(t *testing.T) {
 	nodes := []model.Node{
 		{ID: 1, Name: "us-1", ProviderCountMode: "both", SubStatusEmoji: "✅"},
-		{ID: 2, Name: "jp-1", ProviderCountMode: "tx", SubStatusEmoji: "❌"},
+		{ID: 2, Name: "jp-1", ProviderCountMode: "tx", SubStatusEmoji: "❎"},
 	}
 	names := subProxyNames(nodes)
-	if len(names) != 2 || names[0] != "vless@us-1[2x] ✅" || names[1] != "vless@jp-1[1x] ❌" {
+	if len(names) != 2 || names[0] != "vless@us-1[2x] ✅" || names[1] != "vless@jp-1[1x] ❎" {
 		t.Fatalf("unexpected proxy names: %#v", names)
 	}
 }
