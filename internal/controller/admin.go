@@ -496,6 +496,24 @@ func validateUserReq(req *userRequest) error {
 	return nil
 }
 
+// rotateUserCredentials generates a fresh UUID, SS2022 user key and
+// subscription token, invalidating all old subscription URLs and node
+// credentials for the user.
+func (s *Server) rotateUserCredentials(u *model.User) error {
+	uuid := newUUIDv4()
+	ssKey := base64.StdEncoding.EncodeToString(randBytes(model.SSKeyBytes))
+	token := randToken(24)
+	if err := s.store.RotateUserCredentials(u.ID, uuid, ssKey, token); err != nil {
+		return err
+	}
+	u.UUID = uuid
+	u.SSKey = ssKey
+	u.SubToken = token
+	u.SubExpiresAt = 0
+	s.bumpConfigVersion()
+	return nil
+}
+
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	var req userRequest
 	if err := readJSON(r, &req); err != nil {
@@ -611,6 +629,29 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+func (s *Server) handleResetUserCredentials(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	u, err := s.store.GetUser(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if u == nil {
+		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	if err := s.rotateUserCredentials(u); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.store.AddAudit(adminFrom(r).Username, "user.reset_credentials", fmt.Sprintf("user %d %s", u.ID, u.Username))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -662,13 +703,14 @@ func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {
 	}
 	loc := s.store.Timezone()
 	start := time.Unix(view.CycleStart, 0).In(loc)
-	byProto := s.usage.SumUserCycleProtocol(id, model.CycleKey(start))
+	byNode, err := s.userNodeUsageList(id, model.CycleKey(start), now)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user":              view,
-		"usage_by_protocol": byProto,
-		"clash_path":        "/api/sub/" + view.SubToken + "/clash",
-		"surge_path":        "/api/sub/" + view.SubToken + "/surge",
-		"v2rayn_path":       "/api/sub/" + view.SubToken + "/v2rayn",
+		"user":          view,
+		"usage_by_node": byNode,
 	})
 }
 

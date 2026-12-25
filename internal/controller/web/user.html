@@ -205,6 +205,7 @@ function renderSub(){
         <span class="badge ok">长期有效</span>
       </div>
       <div class="small muted" style="margin-top:10px">订阅内容包含所有已启用节点的 VLESS+Reality 配置（离线或维护中的节点也会显示，请以客户端延迟测试结果为准）。节点名称后的 [1x] / [2x] 等表示该节点的计费倍率。</div>
+      <div class="small muted" style="margin-top:6px">重新生成订阅地址会同时更换 UUID、SS2022 密钥并作废旧地址，操作后必须在所有软件中重新更新订阅，否则将无法使用。</div>
       <div class="small muted" style="margin-top:10px">Clash / Mihomo：</div>
       <div class="sub-url" id="clash-url">${esc(clashURL)}</div>
       <div class="small muted">Surge：</div>
@@ -285,7 +286,7 @@ function render(){
 function bindSub(){
   const rotate = $('#rotate-btn');
   if (rotate) rotate.onclick = async () => {
-    if (!confirm('重新生成后旧订阅地址立即失效，确定继续？')) return;
+    if (!confirm('确定重新生成订阅地址？\n\n将同时生成新的 UUID、SS2022 密钥并作废旧订阅地址。\n点击后请务必到所有使用本订阅的软件中重新更新订阅，否则将无法继续使用。')) return;
     try {
       await api('/api/user/subscription/rotate', {method:'POST'});
       toast('已生成新的订阅地址');

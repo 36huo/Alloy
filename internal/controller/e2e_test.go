@@ -694,6 +694,35 @@ rules:
 	if resp.StatusCode != 200 {
 		t.Fatalf("rotated subscription failed: %d", resp.StatusCode)
 	}
+	// Admin detail shows per-node usage instead of subscription links, and
+	// rotate must have changed the user's UUID/SSKey as well.
+	var adminDetail struct {
+		User        model.UserView `json:"user"`
+		UsageByNode []struct {
+			NodeID int64 `json:"node_id"`
+			Total  int64 `json:"total"`
+		} `json:"usage_by_node"`
+	}
+	if code := api.do("GET", "/api/users/"+itoa(bobID), nil, &adminDetail); code != 200 {
+		t.Fatalf("admin user detail: %d", code)
+	}
+	if adminDetail.User.UUID == bobResp.User.UUID || adminDetail.User.SSKey == bobResp.User.SSKey {
+		t.Fatalf("rotate did not generate new UUID/SSKey")
+	}
+	if len(adminDetail.UsageByNode) != 1 || adminDetail.UsageByNode[0].NodeID != nodeResp.Node.ID || adminDetail.UsageByNode[0].Total <= 0 {
+		t.Fatalf("admin detail per-node usage unexpected: %+v", adminDetail.UsageByNode)
+	}
+	// Admin credential reset rotates UUID, SSKey and sub token as well.
+	oldUUID, oldSSKey, oldToken := adminDetail.User.UUID, adminDetail.User.SSKey, adminDetail.User.SubToken
+	if code := api.do("POST", "/api/users/"+itoa(bobID)+"/reset-credentials", nil, nil); code != 200 {
+		t.Fatalf("admin reset credentials: %d", code)
+	}
+	if code := api.do("GET", "/api/users/"+itoa(bobID), nil, &adminDetail); code != 200 {
+		t.Fatalf("admin detail after reset: %d", code)
+	}
+	if adminDetail.User.UUID == oldUUID || adminDetail.User.SSKey == oldSSKey || adminDetail.User.SubToken == oldToken {
+		t.Fatalf("admin reset did not rotate all credentials")
+	}
 
 	// User portal page is served.
 	resp, err = http.Get(ts.URL + "/user")
@@ -749,6 +778,7 @@ rules:
 	}, nil); code != 200 {
 		t.Fatalf("update alice quota: %d", code)
 	}
+	targetVer := st.ConfigVersion()
 	// Wait until the agent has adopted the new config, then take the leader offline
 	// again. Enforcement after this point happens purely locally.
 	waitFor(t, 4*time.Second, "agent adopts quota config", func() bool {
@@ -756,7 +786,7 @@ rules:
 		if agentTokenGet(t, agentURL+"/v1/health", nodeResp.Token, &h) != 200 {
 			return false
 		}
-		return h.ConfigVersion >= 5
+		return h.ConfigVersion >= targetVer
 	})
 	pollCancel2()
 

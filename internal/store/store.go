@@ -729,6 +729,12 @@ func (s *Store) UpdateUserSubscription(id int64, token string, expiresAt int64) 
 	return err
 }
 
+func (s *Store) RotateUserCredentials(id int64, uuid, ssKey, subToken string) error {
+	_, err := s.db.Exec(`UPDATE users SET uuid=?,ss_key=?,sub_token=?,sub_expires_at=0,updated_at=? WHERE id=?`,
+		uuid, ssKey, subToken, time.Now().Unix(), id)
+	return err
+}
+
 func (s *Store) UpdateUserSubUAFilter(id int64, filter string) error {
 	_, err := s.db.Exec(`UPDATE users SET sub_ua_filter=?,updated_at=? WHERE id=?`, filter, time.Now().Unix(), id)
 	return err

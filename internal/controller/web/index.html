@@ -648,35 +648,43 @@ async function openUserDetail(id){
   try {
     const d = await api(`/api/users/${id}`);
     const u = d.user;
-    const origin = location.origin;
-    const portalURL = origin + '/user';
-    const clashURL = origin + d.clash_path;
-    const surgeURL = origin + d.surge_path;
-    const v2raynURL = origin + d.v2rayn_path;
-    const protoRows = Object.entries(d.usage_by_protocol || {}).map(([p, v]) => `<tr><td class="mono">${esc(p)}</td><td class="mono">↓ ${fmtBytes(v.downlink)}</td><td class="mono">↑ ${fmtBytes(v.uplink)}</td></tr>`).join('') || `<tr><td colspan="3" class="muted">本账期暂无流量</td></tr>`;
+    const nodeRows = (d.usage_by_node || []).map(n => {
+      const r = (n.protocols && n.protocols.reality) || {uplink:0, downlink:0};
+      const ss = (n.protocols && n.protocols.shadowsocks) || {uplink:0, downlink:0};
+      const status = n.drained ? '<span class="badge warn">已停止服务</span>' : n.online ? '<span class="badge ok">在线</span>' : '<span class="badge bad">离线</span>';
+      return `<tr>
+        <td><strong>${esc(n.node_name)}</strong></td>
+        <td>${status}</td>
+        <td class="mono">↓ ${fmtBytes(r.downlink)} / ↑ ${fmtBytes(r.uplink)}</td>
+        <td class="mono">↓ ${fmtBytes(ss.downlink)} / ↑ ${fmtBytes(ss.uplink)}</td>
+        <td class="mono">${fmtBytes(n.total)}</td>
+      </tr>`;
+    }).join('') || `<tr><td colspan="5" class="muted">本账期暂无节点流量</td></tr>`;
     openModal(`用户 ${u.username}`, `
       <dl class="kv">
-        <dt>UUID</dt><dd>${esc(u.uuid)}</dd>
-        <dt>SS2022 用户密钥</dt><dd>${esc(u.ss_key)}</dd>
+        <dt>状态</dt><dd>${u.blocked?`<span class="badge bad">${esc(reasonText(u.block_reason))}</span>`:'<span class="badge ok">正常</span>'}</dd>
         <dt>账期</dt><dd>${fmtDate(u.cycle_start)} → ${fmtDate(u.next_reset)}</dd>
         <dt>本账期用量</dt><dd>${fmtBytes(u.used_bytes)}${u.quota_bytes?` / ${fmtBytes(u.quota_bytes)}`:''}</dd>
-        <dt>用户中心</dt><dd>${esc(portalURL)}</dd>
-        <dt>Clash</dt><dd>${esc(clashURL)}</dd>
-        <dt>Surge</dt><dd>${esc(surgeURL)}</dd>
-        <dt>v2rayN</dt><dd>${esc(v2raynURL)}</dd>
+        <dt>UUID</dt><dd class="mono small">${esc(u.uuid)}</dd>
+        <dt>SS2022 用户密钥</dt><dd class="mono small">${esc(u.ss_key)}</dd>
       </dl>
-      <div class="actions" style="margin-bottom:16px">
-        <button class="btn small" id="copy-sub">复制 Clash 地址</button>
-        <button class="btn secondary small" id="copy-links">复制 Surge 地址</button>
-        <button class="btn secondary small" id="copy-v2rayn">复制 v2rayN 地址</button>
-      </div>
-      <div class="section-head"><h2>按协议流量（本账期）</h2></div>
-      <div class="panel table-wrap"><table><thead><tr><th>协议</th><th>下行</th><th>上行</th></tr></thead><tbody>${protoRows}</tbody></table></div>
-      <p class="small muted" style="margin-bottom:0">订阅链接长期有效（受 User-Agent 限制，重新生成会作废旧链接），用户登录用户中心查看或重新生成。当前订阅仅包含 VLESS+Reality 节点，ShadowTLS 暂不开放。</p>`,
-      `<button class="btn secondary" onclick="closeModal()">关闭</button>`, true);
-    $('#copy-sub').onclick = () => navigator.clipboard.writeText(clashURL).then(()=>toast('已复制'));
-    $('#copy-links').onclick = () => navigator.clipboard.writeText(surgeURL).then(()=>toast('已复制'));
-    $('#copy-v2rayn').onclick = () => navigator.clipboard.writeText(v2raynURL).then(()=>toast('已复制'));
+      <div class="section-head"><h2>各节点流量（本账期）</h2></div>
+      <div class="panel table-wrap"><table>
+        <thead><tr><th>节点</th><th>状态</th><th>Reality (下行 / 上行)</th><th>ShadowTLS+SS (下行 / 上行)</th><th>合计</th></tr></thead>
+        <tbody>${nodeRows}</tbody>
+        <tfoot><tr><td colspan="4">全部节点合计</td><td class="mono">${fmtBytes(u.used_bytes)}</td></tr></tfoot>
+      </table></div>
+      <p class="small muted" style="margin-bottom:0">重置订阅地址会同时生成新的 UUID、SS2022 密钥并作废旧订阅地址；操作后必须通知用户在所有客户端重新更新订阅，否则将无法使用。</p>`,
+      `<button class="btn danger" id="reset-user-creds">重置订阅地址</button><button class="btn secondary" onclick="closeModal()">关闭</button>`, true);
+    $('#reset-user-creds').onclick = async () => {
+      if (!confirm(`确定重置用户 ${u.username} 的订阅地址？\n\n将同时生成新的 UUID、SS2022 密钥并作废旧订阅地址。\n请务必通知用户在所有客户端重新更新订阅，否则将无法使用。`)) return;
+      try {
+        await api(`/api/users/${u.id}/reset-credentials`, {method:'POST'});
+        closeModal();
+        toast('已重置订阅地址、UUID 和 SS2022 密钥');
+        render();
+      } catch(e){ toast(e.message, true); }
+    };
   } catch(e){ toast(e.message, true); }
 }
 

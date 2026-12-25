@@ -167,15 +167,11 @@ type nodeUsageView struct {
 	Protocols map[string]model.UserUsage `json:"protocols"`
 }
 
-func (s *Server) handleUserUsage(w http.ResponseWriter, r *http.Request) {
-	u := userFrom(r)
-	now := time.Now()
-	view, cycle := s.userViewFor(u, now)
-	byNode := s.usage.SumUserCycleByNode(u.ID, cycle)
+func (s *Server) userNodeUsageList(userID int64, cycle string, now time.Time) ([]nodeUsageView, error) {
+	byNode := s.usage.SumUserCycleByNode(userID, cycle)
 	nodes, err := s.store.ListNodes()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
+		return nil, err
 	}
 	statuses, _ := s.store.ListNodeStatuses()
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].ID < nodes[j].ID })
@@ -209,6 +205,18 @@ func (s *Server) handleUserUsage(w http.ResponseWriter, r *http.Request) {
 		}
 		nv.Total = nv.Uplink + nv.Downlink
 		list = append(list, nv)
+	}
+	return list, nil
+}
+
+func (s *Server) handleUserUsage(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	now := time.Now()
+	view, cycle := s.userViewFor(u, now)
+	list, err := s.userNodeUsageList(u.ID, cycle, now)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"cycle_start":   view.CycleStart,
@@ -260,13 +268,10 @@ func (s *Server) handleUserSubRotate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "account disabled or expired")
 		return
 	}
-	token := randToken(24)
-	if err := s.store.UpdateUserSubscription(u.ID, token, 0); err != nil {
+	if err := s.rotateUserCredentials(u); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	u.SubToken = token
-	u.SubExpiresAt = 0
 	writeJSON(w, http.StatusOK, map[string]any{"subscription": subInfoFor(u, now)})
 }
 
