@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	"alloy/internal/model"
 )
 
 type Config struct {
@@ -27,29 +29,35 @@ type Config struct {
 	ShadowTLSService    string        `json:"shadowtls_service"`
 	Mock                bool          `json:"mock"`
 	MockTraffic         bool          `json:"mock_traffic"`
+	VlessInboundTag     string        `json:"vless_inbound_tag"`
+	VlessFlow           string        `json:"vless_flow"`
+	ManageSS            bool          `json:"manage_ss"`
 	Version             string        `json:"-"`
 }
 
 type fileConfig struct {
-	NodeID              int64  `json:"node_id"`
-	APIToken            string `json:"api_token"`
-	ClusterSecret       string `json:"cluster_secret"`
-	ControllerPublicKey string `json:"controller_public_key"`
-	Listen              string `json:"listen"`
-	StateDir            string `json:"state_dir"`
-	XrayAPI             string `json:"xray_api"`
-	ReconcileInterval   string `json:"reconcile_interval"`
-	StatsInterval       string `json:"stats_interval"`
-	SyncInterval        string `json:"sync_interval"`
-	ManageStatic        bool   `json:"manage_static"`
-	XrayConfigPath      string `json:"xray_config_path"`
-	HaproxyConfigPath   string `json:"haproxy_config_path"`
-	ShadowTLSArgsPath   string `json:"shadowtls_args_path"`
-	XrayService         string `json:"xray_service"`
-	HaproxyService      string `json:"haproxy_service"`
-	ShadowTLSService    string `json:"shadowtls_service"`
-	Mock                bool   `json:"mock"`
-	MockTraffic         bool   `json:"mock_traffic"`
+	NodeID              int64   `json:"node_id"`
+	APIToken            string  `json:"api_token"`
+	ClusterSecret       string  `json:"cluster_secret"`
+	ControllerPublicKey string  `json:"controller_public_key"`
+	Listen              string  `json:"listen"`
+	StateDir            string  `json:"state_dir"`
+	XrayAPI             string  `json:"xray_api"`
+	ReconcileInterval   string  `json:"reconcile_interval"`
+	StatsInterval       string  `json:"stats_interval"`
+	SyncInterval        string  `json:"sync_interval"`
+	ManageStatic        bool    `json:"manage_static"`
+	XrayConfigPath      string  `json:"xray_config_path"`
+	HaproxyConfigPath   string  `json:"haproxy_config_path"`
+	ShadowTLSArgsPath   string  `json:"shadowtls_args_path"`
+	XrayService         string  `json:"xray_service"`
+	HaproxyService      string  `json:"haproxy_service"`
+	ShadowTLSService    string  `json:"shadowtls_service"`
+	Mock                bool    `json:"mock"`
+	MockTraffic         bool    `json:"mock_traffic"`
+	VlessInboundTag     *string `json:"vless_inbound_tag"`
+	VlessFlow           *string `json:"vless_flow"`
+	ManageSS            *bool   `json:"manage_ss"`
 }
 
 func DefaultConfig() Config {
@@ -66,11 +74,31 @@ func DefaultConfig() Config {
 		XrayService:       "xray",
 		HaproxyService:    "haproxy",
 		ShadowTLSService:  "shadowtls",
+		VlessInboundTag:   model.RealityInboundTag,
+		VlessFlow:         "xtls-rprx-vision",
+		ManageSS:          true,
 	}
 }
 
-func LoadConfig(path string) (Config, error) {
+// DefaultLiteConfig is the default configuration for alloy-agent-lite, which
+// only manages a VLESS inbound (e.g. VLESS + WebSocket + TLS behind nginx) and
+// never touches HAProxy, Caddy, ShadowTLS or generated Xray configs.
+func DefaultLiteConfig() Config {
 	cfg := DefaultConfig()
+	cfg.Listen = "127.0.0.1:8848"
+	cfg.StateDir = "/var/lib/alloy-lite"
+	cfg.ManageStatic = false
+	cfg.ManageSS = false
+	cfg.VlessInboundTag = "vless-ws"
+	cfg.VlessFlow = ""
+	return cfg
+}
+
+func LoadConfig(path string) (Config, error) {
+	return LoadConfigWithDefaults(path, DefaultConfig())
+}
+
+func LoadConfigWithDefaults(path string, cfg Config) (Config, error) {
 	if path != "" {
 		b, err := os.ReadFile(path)
 		if err != nil {
@@ -141,6 +169,15 @@ func LoadConfig(path string) (Config, error) {
 		}
 		cfg.Mock = fc.Mock
 		cfg.MockTraffic = fc.MockTraffic
+		if fc.VlessInboundTag != nil {
+			cfg.VlessInboundTag = *fc.VlessInboundTag
+		}
+		if fc.VlessFlow != nil {
+			cfg.VlessFlow = *fc.VlessFlow
+		}
+		if fc.ManageSS != nil {
+			cfg.ManageSS = *fc.ManageSS
+		}
 	}
 	if cfg.ReconcileInterval < time.Second {
 		cfg.ReconcileInterval = time.Second

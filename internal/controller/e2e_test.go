@@ -861,6 +861,47 @@ rules:
 			t.Fatalf("batch update not applied to user %d: %+v", v.ID, v.User)
 		}
 	}
+
+	// Create/update/delete a VLESS+WS lite node through the admin API.
+	var liteResp struct {
+		Node  model.Node `json:"node"`
+		Token string     `json:"token"`
+	}
+	if code := api.do("POST", "/api/nodes", map[string]any{
+		"node_type":   "vless_ws",
+		"name":        "ws-1",
+		"public_host": "ws.example.com",
+		"public_port": 443,
+		"tls_sni":     "ws.example.com",
+		"ws_path":     "/ws",
+		"ws_host":     "cdn.example.com",
+		"api_url":     "https://ws.example.com/agent",
+		"api_token":   "ws-node-token-123456",
+	}, &liteResp); code != 200 || liteResp.Node.ID == 0 || liteResp.Node.NodeType != "vless_ws" ||
+		liteResp.Node.WSPath != "/ws" || liteResp.Node.TLSSNI != "ws.example.com" || liteResp.Node.StaticHash != "" {
+		t.Fatalf("create lite node: code=%d resp=%+v", code, liteResp)
+	}
+	var liteGot model.Node
+	if code := api.do("GET", "/api/nodes/"+itoa(liteResp.Node.ID), nil, &liteGot); code != 200 ||
+		liteGot.NodeType != "vless_ws" || liteGot.WSHost != "cdn.example.com" {
+		t.Fatalf("get lite node: code=%d node=%+v", code, liteGot)
+	}
+	if code := api.do("PUT", "/api/nodes/"+itoa(liteResp.Node.ID), map[string]any{
+		"node_type":   "vless_ws",
+		"name":        "ws-1",
+		"public_host": "ws.example.com",
+		"public_port": 443,
+		"tls_sni":     "ws.example.com",
+		"ws_path":     "/ws2",
+		"ws_host":     "cdn.example.com",
+		"api_url":     "https://ws.example.com/agent",
+		"enabled":     true,
+	}, &liteResp); code != 200 || liteResp.Node.WSPath != "/ws2" {
+		t.Fatalf("update lite node: code=%d resp=%+v", code, liteResp)
+	}
+	if code := api.do("DELETE", "/api/nodes/"+itoa(liteResp.Node.ID), nil, nil); code != 200 {
+		t.Fatalf("delete lite node: %d", code)
+	}
 }
 
 func itoa(v int64) string {

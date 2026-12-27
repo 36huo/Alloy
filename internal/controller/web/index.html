@@ -338,32 +338,61 @@ async function renderOverview(root){
 
 /* ---------- nodes ---------- */
 function nodeFormHTML(n={}){
+  const isLite = (n.node_type || 'full') === 'vless_ws';
   return `
   <div class="grid2">
+    <div class="field"><label>节点类型</label><select name="node_type" id="node-type">
+      <option value="full" ${!isLite?'selected':''}>Full（Xray + ShadowTLS）</option>
+      <option value="vless_ws" ${isLite?'selected':''}>Lite / VLESS+WS（仅管理 Xray）</option>
+    </select></div>
     <div class="field"><label>节点名称</label><input name="name" value="${esc(n.name||'')}" required placeholder="tokyo-1"></div>
+  </div>
+  <div class="grid2">
     <div class="field"><label>公网地址</label><input name="public_host" value="${esc(n.public_host||'')}" required placeholder="1.2.3.4 或 host.example.com"></div>
+    <div class="field"><label>公网端口</label><input name="public_port" type="number" value="${n.public_port||443}"></div>
+  </div>
+  <div id="node-lite-fields" style="display:${isLite?'block':'none'}">
+    <div class="grid2">
+      <div class="field"><label>TLS SNI</label><input name="tls_sni" value="${esc(n.tls_sni||'')}" placeholder="留空默认 = 公网地址"><span class="hint">对应 VPS 上 nginx/Xray 的证书域名</span></div>
+      <div class="field"><label>WebSocket Host（可选）</label><input name="ws_host" value="${esc(n.ws_host||'')}" placeholder="留空 = 不单独发送 Host header"></div>
+    </div>
+    <div class="field"><label>WebSocket Path</label><input name="ws_path" value="${esc(n.ws_path||'/ws')}" placeholder="/ws"><span class="hint">需与 VPS 上 Xray VLESS+WS inbound 的 path 一致；agent-lite 只管理该 inbound 的用户，不生成 HAProxy/Caddy 配置</span></div>
+  </div>
+  <div id="node-full-fields" style="display:${isLite?'none':'block'}">
+    <div class="grid2">
+      <div class="field"><label>Reality SNI</label><input name="reality_sni" value="${esc(n.reality_sni||'')}" placeholder="www.microsoft.com"></div>
+      <div class="field"><label>ShadowTLS SNI</label><input name="shadowtls_sni" value="${esc(n.shadowtls_sni||'')}" placeholder="www.cloudflare.com"></div>
+    </div>
+    <div class="grid2">
+      <div class="field"><label>Reality 目标</label><input name="reality_target" value="${esc(n.reality_target||'')}" placeholder="留空 = SNI:443"></div>
+      <div class="field"><label>ShadowTLS 目标</label><input name="shadowtls_target" value="${esc(n.shadowtls_target||'')}" placeholder="留空 = SNI:443"></div>
+    </div>
+    <div class="grid2">
+      <div class="field"><label>ShadowTLS 外层密码</label><input name="shadowtls_password" value="${n.id?'':esc(n.shadowtls_password||'')}" placeholder="${n.id?'留空保持不变':'留空自动生成'}"></div>
+      <div class="field"><span class="hint" style="margin-top:22px">未命中任何 SNI 规则的连接会被 HAProxy 直接关闭</span></div>
+    </div>
+    <div class="field"><label>额外 SNI 分流</label><textarea name="extra_sni" rows="2" placeholder="每行一个：example.com 127.0.0.1:8443">${(n.extra_sni_routes||[]).map(r => r.sni + ' ' + r.target).join('\n')}</textarea><span class="hint">HAProxy 按 SNI 做 TCP 透传到指定后端（后端自行处理 TLS），不能与 Reality / ShadowTLS 的 SNI 重复</span></div>
+    <div class="field"><label>Xray 自定义路由规则（JSON 数组）</label><textarea name="xray_rules" rows="4" spellcheck="false" placeholder='[{"type":"field","domain":["domain:example.com"],"outboundTag":"block"}]'>${esc(JSON.stringify(n.xray_custom_rules||[], null, 2))}</textarea><span class="hint">规则在 api 规则之后、内置 block 规则之前生效；outboundTag 仅支持 direct / block；支持字段：type(只能是 field)、domain、ip、port、sourcePort、network、protocol、inboundTag、user、outboundTag、domainMatcher</span></div>
+    <details ${n.id?'':''} style="margin-bottom:12px">
+      <summary class="small muted" style="cursor:pointer;margin-bottom:10px">高级端口设置</summary>
+      <div class="grid2">
+        <div class="field"><label>ShadowTLS 本地端口</label><input name="shadowtls_port" type="number" value="${n.shadowtls_port||10444}"></div>
+        <div class="field"><label>Xray Reality 本地端口</label><input name="xray_reality_port" type="number" value="${n.xray_reality_port||10443}"></div>
+        <div class="field"><label>Xray SS 本地端口</label><input name="xray_ss_port" type="number" value="${n.xray_ss_port||10001}"></div>
+        <div class="field"><label>Xray API 端口</label><input name="xray_api_port" type="number" value="${n.xray_api_port||10085}"></div>
+      </div>
+    </details>
   </div>
   <div class="grid2">
-    <div class="field"><label>Reality SNI</label><input name="reality_sni" value="${esc(n.reality_sni||'')}" required placeholder="www.microsoft.com"></div>
-    <div class="field"><label>ShadowTLS SNI</label><input name="shadowtls_sni" value="${esc(n.shadowtls_sni||'')}" required placeholder="www.cloudflare.com"></div>
-  </div>
-  <div class="grid2">
-    <div class="field"><label>Reality 目标</label><input name="reality_target" value="${esc(n.reality_target||'')}" placeholder="留空 = SNI:443"></div>
-    <div class="field"><label>ShadowTLS 目标</label><input name="shadowtls_target" value="${esc(n.shadowtls_target||'')}" placeholder="留空 = SNI:443"></div>
-  </div>
-  <div class="grid2">
-    <div class="field"><label>ShadowTLS 外层密码</label><input name="shadowtls_password" value="${n.id?'':esc(n.shadowtls_password||'')}" placeholder="${n.id?'留空保持不变':'留空自动生成'}"></div>
-    <div class="field"><span class="hint" style="margin-top:22px">未命中任何 SNI 规则的连接会被 HAProxy 直接关闭</span></div>
-  </div>
-  <div class="grid2">
-    <div class="field"><label>节点管理 API 地址</label><input name="api_url" value="${esc(n.api_url||'')}" placeholder="https://45.x.x.x.nip.io（按 deploy.sh 输出填写；留空默认 http://公网地址:8848）"></div>
+    <div class="field"><label>节点管理 API 地址</label><input name="api_url" value="${esc(n.api_url||'')}" placeholder="https://域名/agent 或 https://45.x.x.x.nip.io（按部署输出填写）"></div>
     <div class="field"><label>节点 API Token</label><input name="api_token" value="" placeholder="${n.id?'留空保持不变':'留空自动生成；等待模式请填节点安装时打印的 api_token'}"><span class="hint">Controller 调用节点 Agent API 的 Bearer 凭据，每节点独立</span></div>
   </div>
   <div class="grid2">
-    <div class="field"><label>供应商流量配额 (GB)</label><input name="provider_quota_gb" type="number" step="0.01" min="0" value="${n.provider_quota_bytes ? +(n.provider_quota_bytes / GB).toFixed(2) : ''}" placeholder="0 = 不限制"></div>
-    <div class="field"></div>
+    <div class="field"><label>节点重置日 (0=全局)</label><input name="reset_day" type="number" min="0" max="31" value="${n.reset_day||0}"></div>
+    <div class="field"><label>用户计费倍率 (%)</label><input name="user_billing_factor" type="number" min="0" max="1000" value="${n.user_billing_factor||0}" placeholder="0 = 自动"><span class="hint">0=自动：供应商双向 200、仅出站/入站 100；也可手动填 150 表示 1.5x；订阅节点名会显示 [2x] 等</span></div>
   </div>
   <div class="grid2">
+    <div class="field"><label>供应商流量配额 (GB)</label><input name="provider_quota_gb" type="number" step="0.01" min="0" value="${n.provider_quota_bytes ? +(n.provider_quota_bytes / GB).toFixed(2) : ''}" placeholder="0 = 不限制"></div>
     <div class="field"><label>供应商流量重置日 (0=全局)</label><input name="provider_reset_day" type="number" min="0" max="31" value="${n.provider_reset_day||0}"></div>
     <div class="field"><label>重置时间 (HH:MM)</label><input name="provider_reset_time" value="${esc(n.provider_reset_time||'00:00')}"></div>
     <div class="field"><label>统计口径</label><select name="provider_count_mode">
@@ -372,21 +401,8 @@ function nodeFormHTML(n={}){
       <option value="rx" ${n.provider_count_mode==='rx'?'selected':''}>仅入站</option>
     </select></div>
     <div class="field"><label>本地 drain 阈值 (%)</label><input name="provider_drain_percent" type="number" min="1" max="100" value="${n.provider_drain_percent||90}"></div>
-    <div class="field"><label>用户计费倍率 (%)</label><input name="user_billing_factor" type="number" min="0" max="1000" value="${n.user_billing_factor||0}" placeholder="0 = 自动"><span class="hint">0=自动：供应商双向 200、仅出站/入站 100；也可手动填 150 表示 1.5x；订阅节点名会显示 [2x] 等</span></div>
+    <div class="field"></div>
   </div>
-  <div class="field"><label>额外 SNI 分流</label><textarea name="extra_sni" rows="2" placeholder="每行一个：example.com 127.0.0.1:8443">${(n.extra_sni_routes||[]).map(r => r.sni + ' ' + r.target).join('\n')}</textarea><span class="hint">HAProxy 按 SNI 做 TCP 透传到指定后端（后端自行处理 TLS），不能与 Reality / ShadowTLS 的 SNI 重复</span></div>
-  <div class="field"><label>Xray 自定义路由规则（JSON 数组）</label><textarea name="xray_rules" rows="4" spellcheck="false" placeholder='[{"type":"field","domain":["domain:example.com"],"outboundTag":"block"}]'>${esc(JSON.stringify(n.xray_custom_rules||[], null, 2))}</textarea><span class="hint">规则在 api 规则之后、内置 block 规则之前生效；outboundTag 仅支持 direct / block；支持字段：type(只能是 field)、domain、ip、port、sourcePort、network、protocol、inboundTag、user、outboundTag、domainMatcher</span></div>
-  <details ${n.id?'':''} style="margin-bottom:12px">
-    <summary class="small muted" style="cursor:pointer;margin-bottom:10px">高级端口设置</summary>
-    <div class="grid2">
-      <div class="field"><label>公网端口</label><input name="public_port" type="number" value="${n.public_port||443}"></div>
-      <div class="field"><label>节点重置日 (0=全局)</label><input name="reset_day" type="number" min="0" max="31" value="${n.reset_day||0}"></div>
-      <div class="field"><label>ShadowTLS 本地端口</label><input name="shadowtls_port" type="number" value="${n.shadowtls_port||10444}"></div>
-      <div class="field"><label>Xray Reality 本地端口</label><input name="xray_reality_port" type="number" value="${n.xray_reality_port||10443}"></div>
-      <div class="field"><label>Xray SS 本地端口</label><input name="xray_ss_port" type="number" value="${n.xray_ss_port||10001}"></div>
-      <div class="field"><label>Xray API 端口</label><input name="xray_api_port" type="number" value="${n.xray_api_port||10085}"></div>
-    </div>
-  </details>
   <label class="check"><input type="checkbox" name="enabled" ${n.id ? (n.enabled?'checked':'') : 'checked'}> 启用节点（关闭后 agent 会移除该节点全部用户）</label>`;
 }
 function readNodeForm(form, isEdit){
@@ -403,7 +419,9 @@ function readNodeForm(form, isEdit){
     if (!Array.isArray(xrayRules)) throw new Error('Xray 自定义路由规则必须是 JSON 数组');
   }
   return {
+    node_type: fd.get('node_type') || 'full',
     name: fd.get('name'), public_host: fd.get('public_host'), public_port: num('public_port'),
+    ws_path: fd.get('ws_path') || '', ws_host: fd.get('ws_host') || '', tls_sni: fd.get('tls_sni') || '',
     reality_sni: fd.get('reality_sni'), reality_target: fd.get('reality_target'),
     shadowtls_sni: fd.get('shadowtls_sni'), shadowtls_target: fd.get('shadowtls_target'),
     shadowtls_password: isEdit && !fd.get('shadowtls_password') ? '' : fd.get('shadowtls_password'),
@@ -426,7 +444,7 @@ async function renderNodes(root){
   const nodes = await api('/api/nodes');
   const sortedNodes = sortItems(nodes, nodeSort, {
     name: n => String(n.name || '').toLowerCase(),
-    sni: n => (String(n.reality_sni || '') + ' ' + String(n.shadowtls_sni || '')).toLowerCase(),
+    sni: n => (String(n.reality_sni || '') + ' ' + String(n.shadowtls_sni || '') + ' ' + String(n.tls_sni || '') + ' ' + String(n.ws_path || '')).toLowerCase(),
     status: n => n.online ? ((n.drained || n.manual_drain) ? 1 : 0) : 2,
     users: n => Number(n.active_users) || 0,
     nic: n => (Number(n.nic_rx_cycle) || 0) + (Number(n.nic_tx_cycle) || 0),
@@ -446,8 +464,10 @@ async function renderNodes(root){
         <th>操作</th>
       </tr></thead><tbody>
       ${sortedNodes.map(n => `<tr>
-        <td><strong>${esc(n.name)}</strong><div class="mono small muted">${esc(n.public_host)}:${n.public_port}</div><div class="small muted">计费 ${esc((n.user_billing_factor>0?n.user_billing_factor:(n.provider_count_mode==='tx'||n.provider_count_mode==='rx'?100:200))/100)}x</div></td>
-        <td class="small"><div>Reality: <span class="mono">${esc(n.reality_sni)}</span></div><div>ShadowTLS: <span class="mono">${esc(n.shadowtls_sni)}</span></div></td>
+        <td><strong>${esc(n.name)}</strong>${n.node_type==='vless_ws'?' <span class="badge">LITE/WS</span>':''}<div class="mono small muted">${esc(n.public_host)}:${n.public_port}</div><div class="small muted">计费 ${esc((n.user_billing_factor>0?n.user_billing_factor:(n.provider_count_mode==='tx'||n.provider_count_mode==='rx'?100:200))/100)}x</div></td>
+        <td class="small">${n.node_type==='vless_ws'
+          ? `<div>VLESS+WS: <span class="mono">${esc(n.tls_sni||n.public_host)}${esc(n.ws_path||'/')}</span></div><div>Host: <span class="mono">${esc(n.ws_host||'（默认）')}</span></div>`
+          : `<div>Reality: <span class="mono">${esc(n.reality_sni)}</span></div><div>ShadowTLS: <span class="mono">${esc(n.shadowtls_sni)}</span></div>`}</td>
         <td>
           <div><span class="badge ${n.online?'ok':''}"><span class="dot ${n.online?'on':''}"></span>${n.online?'在线':'离线'}</span></div>
           ${n.status && n.status.agent_version ? `<div class="small muted" style="margin-top:4px">Agent <span class="mono">${esc(n.status.agent_version)}</span></div>`:''}
@@ -461,7 +481,7 @@ async function renderNodes(root){
         <td class="small"><div class="mono">↓ ${fmtBytes(n.nic_rx_cycle)} / ↑ ${fmtBytes(n.nic_tx_cycle)}</div><div class="muted">${n.provider_quota_bytes ? `配额 ${fmtBytes(n.provider_quota_bytes)} · ` : ''}下次重置 ${fmtDate(n.nic_next_reset)}</div></td>
         <td><div class="actions">
           <button class="btn secondary small" data-edit="${n.id}">编辑</button>
-          <button class="btn secondary small" data-bundle="${n.id}">配置</button>
+          ${n.node_type==='vless_ws'?'':`<button class="btn secondary small" data-bundle="${n.id}">配置</button>`}
           <button class="btn secondary small" data-drain="${n.id}">${n.manual_drain?'恢复运行':'手工 Drain'}</button>
           <button class="btn secondary small" data-sync="${n.id}">同步状态</button>
           <button class="btn danger small" data-del="${n.id}">删除</button>
@@ -556,6 +576,15 @@ function openNodeForm(node){
   const root = openModal(isEdit ? '编辑节点' : '添加节点', `<form id="node-form">${nodeFormHTML(node||{})}</form>`,
     `<button class="btn secondary" type="button" onclick="closeModal()">取消</button><button class="btn" type="submit" form="node-form">${isEdit?'保存':'创建节点'}</button>`);
   const form = $('#node-form', root);
+  const typeSel = $('#node-type', form);
+  const toggleNodeType = () => {
+    const lite = typeSel && typeSel.value === 'vless_ws';
+    const fullBox = $('#node-full-fields', form), liteBox = $('#node-lite-fields', form);
+    if (fullBox) fullBox.style.display = lite ? 'none' : 'block';
+    if (liteBox) liteBox.style.display = lite ? 'block' : 'none';
+  };
+  if (typeSel) typeSel.onchange = toggleNodeType;
+  toggleNodeType();
   form.onsubmit = async e => {
     e.preventDefault();
     try {

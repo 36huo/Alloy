@@ -139,6 +139,30 @@ systemctl enable --now xray shadowtls haproxy alloy-agent
 - Leader 恢复：轮询节点健康，按版本号推送更新的配置；节点通过版本号只接受更高版本的签名配置。
 - Leader 配置版本在用户/节点/设置变更时单调递增，并用 Controller 的 Ed25519 私钥签名，节点保存 Controller 公钥验签。
 
+### Agent-lite / VLESS+WS 节点（不安装 HAProxy/Caddy）
+
+如果 VPS 上已经有 nginx（HTTPS 证书）和自己配置的 Xray VLESS+WS inbound，不想让 Alloy 管理 HAProxy / Caddy / ShadowTLS，可以使用 `alloy-agent-lite`：
+
+- Agent-lite 只调用本机 Xray API（默认 `127.0.0.1:10085`）管理指定 tag 的 VLESS inbound 用户，并继续做流量统计、账本同步、配额踢人和 drain；
+- 不写任何静态配置，不重启 Xray/haproxy/caddy；
+- 需要先在 Xray 配置中启用 API inbound（`HandlerService`、`StatsService`、`stats: {}` 以及 api routing rule），并记住 VLESS+WS inbound 的 tag；
+- 节点安装：
+
+```bash
+curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy-agent-lite.sh | \
+  sudo ALLOY_CLUSTER_SECRET=<cluster_secret> bash -s -- --vless-inbound-tag vless-ws
+```
+
+- 用 nginx 把 HTTPS 路径反代到 Agent 的监听端口，例如：
+
+```nginx
+location /agent/ {
+    proxy_pass http://127.0.0.1:8848/;
+}
+```
+
+- Controller 面板添加节点时选择类型 `Lite / VLESS+WS`，填入公网地址/端口、TLS SNI、WebSocket path、可选 Host、API URL（如 `https://域名/agent`）以及脚本打印的 `api_token`；后续订阅会生成 VLESS+WS+TLS 配置，用量和配额统计方式与其他节点一致。
+
 ## 5. 订阅、用户自助与面板
 
 - 用户自助门户：`/user`。管理员在创建/编辑用户时可设置登录密码（留空自动生成），用户用用户名+密码登录后可查看本人在各节点的流量、获取订阅地址。管理员在用户详情页可查看该用户本账期各节点流量消耗，并可重置订阅地址/UUID/SS2022 密钥。

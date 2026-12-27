@@ -78,3 +78,58 @@ func TestVlessLinkFragmentSpaces(t *testing.T) {
 		t.Fatalf("space before emoji should be percent-encoded, got %s", link)
 	}
 }
+
+func TestVLESSWSSubscriptionFormats(t *testing.T) {
+	n := model.Node{
+		ID: 5, NodeType: "vless_ws", Name: "ws-node", PublicHost: "ws.example.com", PublicPort: 443,
+		TLSSNI: "ws.example.com", WSPath: "/ws", WSHost: "cdn.example.com",
+		ProviderCountMode: "both", Enabled: true, SubStatusEmoji: "✅",
+	}
+	u := &model.User{ID: 1, UUID: "00000000-0000-0000-0000-000000000001"}
+
+	link := vlessLink(&n, "vless@ws-node[2x] ✅", u)
+	for _, want := range []string{"type=ws", "security=tls", "sni=ws.example.com", "path=%2Fws", "host=cdn.example.com", "fp=chrome"} {
+		if !strings.Contains(link, want) {
+			t.Fatalf("ws link missing %q: %s", want, link)
+		}
+	}
+	if strings.Contains(link, "reality") || strings.Contains(link, "flow=") {
+		t.Fatalf("ws link should not contain reality/flow: %s", link)
+	}
+
+	p := makeClashProxy(&n, u, "vless@ws-node[2x] ✅")
+	if p.Network != "ws" || p.Flow != "" || p.RealityOpts != nil || p.WSOpts == nil || p.WSOpts.Path != "/ws" || p.WSOpts.Headers["Host"] != "cdn.example.com" {
+		t.Fatalf("unexpected clash ws proxy: %+v", p)
+	}
+
+	line := surgeProxyLine(&n, "vless@ws-node[2x] ✅", u)
+	for _, want := range []string{"tls=true", "sni=ws.example.com", "ws=true", "ws-path=/ws", "ws-headers=Host:cdn.example.com"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("surge ws line missing %q: %s", want, line)
+		}
+	}
+
+	sb := buildSingboxConfig(u, []model.Node{n})
+	outbounds := sb["outbounds"].([]any)
+	found := false
+	for _, raw := range outbounds {
+		ob, _ := raw.(map[string]any)
+		if ob["type"] == "vless" {
+			found = true
+			if _, hasFlow := ob["flow"]; hasFlow {
+				t.Fatalf("sing-box ws outbound should not set flow: %+v", ob)
+			}
+			tr, _ := ob["transport"].(map[string]any)
+			if tr["type"] != "ws" || tr["path"] != "/ws" {
+				t.Fatalf("unexpected sing-box transport: %+v", tr)
+			}
+			headers, _ := tr["headers"].(map[string]any)
+			if headers["Host"] != "cdn.example.com" {
+				t.Fatalf("unexpected sing-box ws headers: %+v", headers)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("sing-box ws outbound missing")
+	}
+}

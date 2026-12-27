@@ -19,6 +19,7 @@ import (
 )
 
 type nodeRequest struct {
+	NodeType             string           `json:"node_type"`
 	Name                 string           `json:"name"`
 	PublicHost           string           `json:"public_host"`
 	PublicPort           int              `json:"public_port"`
@@ -44,6 +45,21 @@ type nodeRequest struct {
 	ProviderDrainPercent int              `json:"provider_drain_percent"`
 	UserBillingFactor    int              `json:"user_billing_factor"`
 	APIToken             string           `json:"api_token"`
+	WSPath               string           `json:"ws_path"`
+	WSHost               string           `json:"ws_host"`
+	TLSSNI               string           `json:"tls_sni"`
+}
+
+func normalizeNodeType(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "" {
+		return model.NodeTypeFull, nil
+	}
+	switch v {
+	case model.NodeTypeFull, model.NodeTypeVlessWS:
+		return v, nil
+	}
+	return "", fmt.Errorf("node_type must be full or vless_ws")
 }
 
 var resetTimeRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
@@ -151,30 +167,49 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
+	nodeType, err := normalizeNodeType(req.NodeType)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	req.NodeType = nodeType
+	isLite := nodeType == model.NodeTypeVlessWS
 	req.Name = strings.TrimSpace(req.Name)
 	req.PublicHost = strings.TrimSpace(req.PublicHost)
 	req.RealitySNI = strings.TrimSpace(req.RealitySNI)
 	req.ShadowTLSSNI = strings.TrimSpace(req.ShadowTLSSNI)
+	req.WSPath = strings.TrimSpace(req.WSPath)
+	req.WSHost = strings.TrimSpace(req.WSHost)
+	req.TLSSNI = strings.TrimSpace(req.TLSSNI)
 	if req.PublicPort == 0 {
 		req.PublicPort = 443
 	}
-	if req.RealityTarget == "" && req.RealitySNI != "" {
-		req.RealityTarget = req.RealitySNI + ":443"
-	}
-	if req.ShadowTLSTarget == "" && req.ShadowTLSSNI != "" {
-		req.ShadowTLSTarget = req.ShadowTLSSNI + ":443"
-	}
-	if req.ShadowTLSPort == 0 {
-		req.ShadowTLSPort = 10444
-	}
-	if req.XrayRealityPort == 0 {
-		req.XrayRealityPort = 10443
-	}
-	if req.XraySSPort == 0 {
-		req.XraySSPort = 10001
-	}
-	if req.XrayAPIPort == 0 {
-		req.XrayAPIPort = 10085
+	if isLite {
+		if req.WSPath == "" {
+			req.WSPath = "/"
+		}
+		if req.TLSSNI == "" {
+			req.TLSSNI = req.PublicHost
+		}
+	} else {
+		if req.RealityTarget == "" && req.RealitySNI != "" {
+			req.RealityTarget = req.RealitySNI + ":443"
+		}
+		if req.ShadowTLSTarget == "" && req.ShadowTLSSNI != "" {
+			req.ShadowTLSTarget = req.ShadowTLSSNI + ":443"
+		}
+		if req.ShadowTLSPort == 0 {
+			req.ShadowTLSPort = 10444
+		}
+		if req.XrayRealityPort == 0 {
+			req.XrayRealityPort = 10443
+		}
+		if req.XraySSPort == 0 {
+			req.XraySSPort = 10001
+		}
+		if req.XrayAPIPort == 0 {
+			req.XrayAPIPort = 10085
+		}
 	}
 	if req.APIURL == "" && req.PublicHost != "" {
 		req.APIURL = "http://" + net.JoinHostPort(req.PublicHost, "8848")
@@ -183,19 +218,27 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	priv, pub, err := genRealityKeypair()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if req.ShadowTLSPassword == "" {
-		req.ShadowTLSPassword = randToken(24)
+	var priv, pub, shortID, shadowPass, ssPSK, ssMethod string
+	if !isLite {
+		priv, pub, err = genRealityKeypair()
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if req.ShadowTLSPassword == "" {
+			req.ShadowTLSPassword = randToken(24)
+		}
+		shortID = hex.EncodeToString(randBytes(8))
+		shadowPass = req.ShadowTLSPassword
+		ssPSK = base64.StdEncoding.EncodeToString(randBytes(model.SSKeyBytes))
+		ssMethod = model.SSMethod
 	}
 	enabled := true
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
 	n := &model.Node{
+		NodeType:          nodeType,
 		Name:              req.Name,
 		PublicHost:        req.PublicHost,
 		PublicPort:        req.PublicPort,
@@ -203,16 +246,16 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		RealityTarget:     req.RealityTarget,
 		RealityPrivateKey: priv,
 		RealityPublicKey:  pub,
-		RealityShortID:    hex.EncodeToString(randBytes(8)),
+		RealityShortID:    shortID,
 		ShadowTLSSNI:      req.ShadowTLSSNI,
 		ShadowTLSTarget:   req.ShadowTLSTarget,
-		ShadowTLSPassword: req.ShadowTLSPassword,
+		ShadowTLSPassword: shadowPass,
 		ShadowTLSPort:     req.ShadowTLSPort,
 		XrayRealityPort:   req.XrayRealityPort,
 		XraySSPort:        req.XraySSPort,
 		XrayAPIPort:       req.XrayAPIPort,
-		SSMethod:          model.SSMethod,
-		SSServerPSK:       base64.StdEncoding.EncodeToString(randBytes(model.SSKeyBytes)),
+		SSMethod:          ssMethod,
+		SSServerPSK:       ssPSK,
 		FallbackTarget:    strings.TrimSpace(req.FallbackTarget),
 		ExtraSNIRoutes:    normalizeSNIRoutes(req.ExtraSNIRoutes),
 		XrayCustomRules:   normalizeXrayRules(req.XrayCustomRules),
@@ -231,6 +274,9 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		ProviderCountMode:    req.ProviderCountMode,
 		ProviderDrainPercent: req.ProviderDrainPercent,
 		UserBillingFactor:    req.UserBillingFactor,
+		WSPath:               req.WSPath,
+		WSHost:               req.WSHost,
+		TLSSNI:               req.TLSSNI,
 	}
 	if err := configgen.ValidateNode(n); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -262,30 +308,53 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
+	typeRaw := req.NodeType
+	if strings.TrimSpace(typeRaw) == "" {
+		typeRaw = n.EffectiveNodeType()
+	}
+	nodeType, err := normalizeNodeType(typeRaw)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	req.NodeType = nodeType
+	isLite := nodeType == model.NodeTypeVlessWS
 	req.Name = strings.TrimSpace(req.Name)
 	req.PublicHost = strings.TrimSpace(req.PublicHost)
 	req.RealitySNI = strings.TrimSpace(req.RealitySNI)
 	req.ShadowTLSSNI = strings.TrimSpace(req.ShadowTLSSNI)
+	req.WSPath = strings.TrimSpace(req.WSPath)
+	req.WSHost = strings.TrimSpace(req.WSHost)
+	req.TLSSNI = strings.TrimSpace(req.TLSSNI)
 	if req.PublicPort == 0 {
 		req.PublicPort = n.PublicPort
 	}
-	if req.RealityTarget == "" && req.RealitySNI != "" {
-		req.RealityTarget = req.RealitySNI + ":443"
-	}
-	if req.ShadowTLSTarget == "" && req.ShadowTLSSNI != "" {
-		req.ShadowTLSTarget = req.ShadowTLSSNI + ":443"
-	}
-	if req.ShadowTLSPort == 0 {
-		req.ShadowTLSPort = n.ShadowTLSPort
-	}
-	if req.XrayRealityPort == 0 {
-		req.XrayRealityPort = n.XrayRealityPort
-	}
-	if req.XraySSPort == 0 {
-		req.XraySSPort = n.XraySSPort
-	}
-	if req.XrayAPIPort == 0 {
-		req.XrayAPIPort = n.XrayAPIPort
+	if isLite {
+		if req.WSPath == "" {
+			req.WSPath = "/"
+		}
+		if req.TLSSNI == "" {
+			req.TLSSNI = req.PublicHost
+		}
+	} else {
+		if req.RealityTarget == "" && req.RealitySNI != "" {
+			req.RealityTarget = req.RealitySNI + ":443"
+		}
+		if req.ShadowTLSTarget == "" && req.ShadowTLSSNI != "" {
+			req.ShadowTLSTarget = req.ShadowTLSSNI + ":443"
+		}
+		if req.ShadowTLSPort == 0 {
+			req.ShadowTLSPort = n.ShadowTLSPort
+		}
+		if req.XrayRealityPort == 0 {
+			req.XrayRealityPort = n.XrayRealityPort
+		}
+		if req.XraySSPort == 0 {
+			req.XraySSPort = n.XraySSPort
+		}
+		if req.XrayAPIPort == 0 {
+			req.XrayAPIPort = n.XrayAPIPort
+		}
 	}
 	if strings.TrimSpace(req.APIURL) == "" {
 		req.APIURL = n.APIURL
@@ -294,6 +363,7 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	n.NodeType = nodeType
 	n.Name = req.Name
 	n.PublicHost = req.PublicHost
 	n.PublicPort = req.PublicPort
@@ -308,6 +378,9 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	n.XrayRealityPort = req.XrayRealityPort
 	n.XraySSPort = req.XraySSPort
 	n.XrayAPIPort = req.XrayAPIPort
+	n.WSPath = req.WSPath
+	n.WSHost = req.WSHost
+	n.TLSSNI = req.TLSSNI
 	n.FallbackTarget = strings.TrimSpace(req.FallbackTarget)
 	n.ExtraSNIRoutes = normalizeSNIRoutes(req.ExtraSNIRoutes)
 	n.XrayCustomRules = normalizeXrayRules(req.XrayCustomRules)
@@ -398,6 +471,32 @@ func (s *Server) handleNodeBundle(w http.ResponseWriter, r *http.Request) {
 	node, err := s.nodeByID(r)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "node not found")
+		return
+	}
+	if node.IsVLESSWS() {
+		secret, _ := s.store.ClusterSecret()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"node_type":   model.NodeTypeVlessWS,
+			"static_hash": "",
+			"files":       []model.StaticFile{},
+			"agent_config": map[string]any{
+				"node_id":            node.ID,
+				"api_token":          node.APIToken,
+				"cluster_secret":     secret,
+				"listen":             "127.0.0.1:8848",
+				"state_dir":          "/var/lib/alloy-lite",
+				"xray_api":           "127.0.0.1:10085",
+				"reconcile_interval": "5s",
+				"stats_interval":     "30s",
+				"sync_interval":      "2m",
+				"manage_static":      false,
+				"manage_ss":          false,
+				"vless_inbound_tag":  "vless-ws",
+				"vless_flow":         "",
+				"mock":               false,
+				"mock_traffic":       false,
+			},
+		})
 		return
 	}
 	files, hash, err := configgen.RenderStatic(node)

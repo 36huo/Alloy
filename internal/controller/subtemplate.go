@@ -263,13 +263,24 @@ func renderClashTemplate(tpl string, nodes []model.Node, u *model.User) ([]byte,
 	return []byte(out), nil
 }
 
+func surgeProxyLine(n *model.Node, name string, u *model.User) string {
+	if n.IsVLESSWS() {
+		line := fmt.Sprintf("%s = vless, %s, %d, username=%s, tls=true, sni=%s, ws=true, ws-path=%s",
+			name, n.PublicHost, n.PublicPort, u.UUID, n.SubscriptionSNI(), n.SubscriptionWSPath())
+		if host := strings.TrimSpace(n.WSHost); host != "" {
+			line += ", ws-headers=Host:" + host
+		}
+		return line
+	}
+	return fmt.Sprintf("%s = vless, %s, %d, username=%s, flow=xtls-rprx-vision, sni=%s, reality-public-key=%s, reality-short-id=%s",
+		name, n.PublicHost, n.PublicPort, u.UUID, n.RealitySNI, n.RealityPublicKey, n.RealityShortID)
+}
+
 func surgeProxyLines(nodes []model.Node, u *model.User) string {
 	names := subProxyNames(nodes)
 	lines := make([]string, 0, len(nodes))
 	for i := range nodes {
-		n := nodes[i]
-		lines = append(lines, fmt.Sprintf("%s = vless, %s, %d, username=%s, flow=xtls-rprx-vision, sni=%s, reality-public-key=%s, reality-short-id=%s",
-			names[i], n.PublicHost, n.PublicPort, u.UUID, n.RealitySNI, n.RealityPublicKey, n.RealityShortID))
+		lines = append(lines, surgeProxyLine(&nodes[i], names[i], u))
 	}
 	return strings.Join(lines, "\n")
 }

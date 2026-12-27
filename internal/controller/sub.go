@@ -108,17 +108,27 @@ func (s *Server) usableNodes(now time.Time) ([]model.Node, error) {
 
 func vlessLink(n *model.Node, name string, u *model.User) string {
 	q := url.Values{}
-	q.Set("type", "tcp")
-	q.Set("security", "reality")
-	q.Set("pbk", n.RealityPublicKey)
-	q.Set("fp", "chrome")
-	q.Set("sni", n.RealitySNI)
-	q.Set("sid", n.RealityShortID)
-	q.Set("spx", "/")
-	q.Set("support-x25519mlkem768", "true")
-	q.Set("flow", "xtls-rprx-vision")
 	q.Set("encryption", "none")
-	q.Set("headerType", "none")
+	q.Set("fp", "chrome")
+	if n.IsVLESSWS() {
+		q.Set("type", "ws")
+		q.Set("security", "tls")
+		q.Set("sni", n.SubscriptionSNI())
+		q.Set("path", n.SubscriptionWSPath())
+		if host := strings.TrimSpace(n.WSHost); host != "" {
+			q.Set("host", host)
+		}
+	} else {
+		q.Set("type", "tcp")
+		q.Set("security", "reality")
+		q.Set("pbk", n.RealityPublicKey)
+		q.Set("sni", n.RealitySNI)
+		q.Set("sid", n.RealityShortID)
+		q.Set("spx", "/")
+		q.Set("support-x25519mlkem768", "true")
+		q.Set("flow", "xtls-rprx-vision")
+		q.Set("headerType", "none")
+	}
 	host := n.PublicHost
 	port := n.PublicPort
 	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
@@ -340,19 +350,25 @@ type clashRealityOpts struct {
 	SupportX25519MLKEM768 bool   `yaml:"support-x25519mlkem768,omitempty"`
 }
 
+type clashWSOpts struct {
+	Path    string            `yaml:"path,omitempty"`
+	Headers map[string]string `yaml:"headers,omitempty"`
+}
+
 type clashProxy struct {
-	Name              string           `yaml:"name"`
-	Server            string           `yaml:"server"`
-	Port              int              `yaml:"port"`
-	Type              string           `yaml:"type"`
-	UUID              string           `yaml:"uuid"`
-	Network           string           `yaml:"network"`
-	UDP               bool             `yaml:"udp"`
-	TLS               bool             `yaml:"tls"`
-	Flow              string           `yaml:"flow"`
-	Servername        string           `yaml:"servername"`
-	RealityOpts       clashRealityOpts `yaml:"reality-opts"`
-	ClientFingerprint string           `yaml:"client-fingerprint"`
+	Name              string            `yaml:"name"`
+	Server            string            `yaml:"server"`
+	Port              int               `yaml:"port"`
+	Type              string            `yaml:"type"`
+	UUID              string            `yaml:"uuid"`
+	Network           string            `yaml:"network"`
+	UDP               bool              `yaml:"udp"`
+	TLS               bool              `yaml:"tls"`
+	Flow              string            `yaml:"flow,omitempty"`
+	Servername        string            `yaml:"servername"`
+	RealityOpts       *clashRealityOpts `yaml:"reality-opts,omitempty"`
+	WSOpts            *clashWSOpts      `yaml:"ws-opts,omitempty"`
+	ClientFingerprint string            `yaml:"client-fingerprint"`
 }
 
 type clashGroup struct {
@@ -364,6 +380,25 @@ type clashGroup struct {
 }
 
 func makeClashProxy(n *model.Node, u *model.User, name string) clashProxy {
+	if n.IsVLESSWS() {
+		wsOpts := &clashWSOpts{Path: n.SubscriptionWSPath()}
+		if host := strings.TrimSpace(n.WSHost); host != "" {
+			wsOpts.Headers = map[string]string{"Host": host}
+		}
+		return clashProxy{
+			Name:              name,
+			Server:            n.PublicHost,
+			Port:              n.PublicPort,
+			Type:              "vless",
+			UUID:              u.UUID,
+			Network:           "ws",
+			UDP:               true,
+			TLS:               true,
+			Servername:        n.SubscriptionSNI(),
+			WSOpts:            wsOpts,
+			ClientFingerprint: "chrome",
+		}
+	}
 	return clashProxy{
 		Name:       name,
 		Server:     n.PublicHost,
@@ -375,7 +410,7 @@ func makeClashProxy(n *model.Node, u *model.User, name string) clashProxy {
 		TLS:        true,
 		Flow:       "xtls-rprx-vision",
 		Servername: n.RealitySNI,
-		RealityOpts: clashRealityOpts{
+		RealityOpts: &clashRealityOpts{
 			PublicKey:             n.RealityPublicKey,
 			ShortID:               n.RealityShortID,
 			SupportX25519MLKEM768: true,
@@ -479,9 +514,7 @@ func buildSurgeProfile(nodes []model.Node, u *model.User, managedURL string) []b
 	b.WriteString("DIRECT = direct\n")
 	b.WriteString("🎯 全球直连 = direct\n")
 	for i := range nodes {
-		n := nodes[i]
-		fmt.Fprintf(&b, "%s = vless, %s, %d, username=%s, flow=xtls-rprx-vision, sni=%s, reality-public-key=%s, reality-short-id=%s\n",
-			names[i], n.PublicHost, n.PublicPort, u.UUID, n.RealitySNI, n.RealityPublicKey, n.RealityShortID)
+		b.WriteString(surgeProxyLine(&nodes[i], names[i], u) + "\n")
 	}
 	b.WriteString("\n[Proxy Group]\n")
 	if len(names) > 0 {
@@ -545,24 +578,44 @@ func buildSingboxConfig(u *model.User, nodes []model.Node) map[string]any {
 	for i := range nodes {
 		n := nodes[i]
 		tag := "vless-" + strconv.FormatInt(n.ID, 10)
-		outbounds = append(outbounds, map[string]any{
-			"type":        "vless",
-			"tag":         tag,
-			"server":      n.PublicHost,
-			"server_port": n.PublicPort,
-			"uuid":        u.UUID,
-			"flow":        "xtls-rprx-vision",
-			"tls": map[string]any{
-				"enabled":     true,
-				"server_name": n.RealitySNI,
-				"utls":        map[string]any{"enabled": true, "fingerprint": "chrome"},
-				"reality": map[string]any{
-					"enabled":    true,
-					"public_key": n.RealityPublicKey,
-					"short_id":   n.RealityShortID,
+		if n.IsVLESSWS() {
+			transport := map[string]any{"type": "ws", "path": n.SubscriptionWSPath()}
+			if host := strings.TrimSpace(n.WSHost); host != "" {
+				transport["headers"] = map[string]any{"Host": host}
+			}
+			outbounds = append(outbounds, map[string]any{
+				"type":        "vless",
+				"tag":         tag,
+				"server":      n.PublicHost,
+				"server_port": n.PublicPort,
+				"uuid":        u.UUID,
+				"tls": map[string]any{
+					"enabled":     true,
+					"server_name": n.SubscriptionSNI(),
+					"utls":        map[string]any{"enabled": true, "fingerprint": "chrome"},
 				},
-			},
-		})
+				"transport": transport,
+			})
+		} else {
+			outbounds = append(outbounds, map[string]any{
+				"type":        "vless",
+				"tag":         tag,
+				"server":      n.PublicHost,
+				"server_port": n.PublicPort,
+				"uuid":        u.UUID,
+				"flow":        "xtls-rprx-vision",
+				"tls": map[string]any{
+					"enabled":     true,
+					"server_name": n.RealitySNI,
+					"utls":        map[string]any{"enabled": true, "fingerprint": "chrome"},
+					"reality": map[string]any{
+						"enabled":    true,
+						"public_key": n.RealityPublicKey,
+						"short_id":   n.RealityShortID,
+					},
+				},
+			})
+		}
 		autoTags = append(autoTags, tag)
 		_ = names[i]
 	}

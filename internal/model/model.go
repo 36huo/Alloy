@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
 )
 
 // HuggingFaceDomains are routed DIRECT in default client templates and blocked
@@ -10,6 +11,9 @@ import (
 var HuggingFaceDomains = []string{"huggingface.co", "hf.co", "hf-mirror.com", "xethub.com"}
 
 const (
+	NodeTypeFull    = "full"
+	NodeTypeVlessWS = "vless_ws"
+
 	RealityInboundTag = "vless-reality"
 	SSInboundTag      = "ss-in"
 	SSMethod          = "2022-blake3-aes-128-gcm"
@@ -19,6 +23,7 @@ const (
 
 type Node struct {
 	ID                   int64            `json:"id"`
+	NodeType             string           `json:"node_type"`
 	Name                 string           `json:"name"`
 	PublicHost           string           `json:"public_host"`
 	PublicPort           int              `json:"public_port"`
@@ -51,9 +56,44 @@ type Node struct {
 	ProviderDrainPercent int              `json:"provider_drain_percent"`
 	UserBillingFactor    int              `json:"user_billing_factor"`
 	ManualDrain          bool             `json:"manual_drain"`
+	WSPath               string           `json:"ws_path,omitempty"`
+	WSHost               string           `json:"ws_host,omitempty"`
+	TLSSNI               string           `json:"tls_sni,omitempty"`
 	SubStatusEmoji       string           `json:"-"`
 	CreatedAt            int64            `json:"created_at"`
 	UpdatedAt            int64            `json:"updated_at"`
+}
+
+func (n Node) EffectiveNodeType() string {
+	if strings.TrimSpace(n.NodeType) == "" {
+		return NodeTypeFull
+	}
+	return strings.ToLower(strings.TrimSpace(n.NodeType))
+}
+
+func (n Node) IsVLESSWS() bool { return n.EffectiveNodeType() == NodeTypeVlessWS }
+
+// SubscriptionSNI returns the TLS SNI used in client subscriptions.
+func (n Node) SubscriptionSNI() string {
+	if n.IsVLESSWS() {
+		if strings.TrimSpace(n.TLSSNI) != "" {
+			return strings.TrimSpace(n.TLSSNI)
+		}
+		return n.PublicHost
+	}
+	return n.RealitySNI
+}
+
+// SubscriptionWSPath returns the WebSocket path with a sane default.
+func (n Node) SubscriptionWSPath() string {
+	p := strings.TrimSpace(n.WSPath)
+	if p == "" {
+		return "/"
+	}
+	if !strings.HasPrefix(p, "/") {
+		return "/" + p
+	}
+	return p
 }
 
 type SNIRoute struct {

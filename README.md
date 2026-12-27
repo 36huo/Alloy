@@ -101,4 +101,13 @@ curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
 
 局域网 / 无公网 443 入口的测试节点可加 `--no-tls`，回退为 HTTP 直连 `0.0.0.0:8848`。需要自定义控制域名可用 `--control-domain node1.example.com`。
 
+如果节点上已经有 nginx + 证书和手工配置的 Xray VLESS+WS inbound，可以使用 Agent-lite 只管理 Xray 用户（不安装/不管理 HAProxy、Caddy、ShadowTLS）：
+
+```bash
+curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy-agent-lite.sh | \
+  sudo ALLOY_CLUSTER_SECRET=<cluster_secret> bash -s -- --vless-inbound-tag vless-ws
+```
+
+然后在 Controller 添加节点时选择 `Lite / VLESS+WS`，填写 TLS SNI、WebSocket path/Host 和脚本输出的 API Token。
+
 部署说明见 [docs/DEPLOY.md](docs/DEPLOY.md)。

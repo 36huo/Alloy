@@ -67,6 +67,32 @@ func ValidateNode(n *model.Node) error {
 	if n.PublicPort < 1 || n.PublicPort > 65535 {
 		return errors.New("public_port out of range")
 	}
+	if n.IsVLESSWS() {
+		sni := strings.TrimSpace(n.TLSSNI)
+		if sni == "" {
+			sni = strings.TrimSpace(n.PublicHost)
+		}
+		if !sniRe.MatchString(strings.ToLower(sni)) {
+			return errors.New("invalid tls_sni")
+		}
+		wsPath := strings.TrimSpace(n.WSPath)
+		if wsPath == "" {
+			wsPath = "/"
+		}
+		if !strings.HasPrefix(wsPath, "/") || strings.ContainsAny(wsPath, " \t\r\n") {
+			return errors.New("ws_path must start with / and contain no whitespace")
+		}
+		if host := strings.TrimSpace(n.WSHost); host != "" && !sniRe.MatchString(strings.ToLower(host)) {
+			return errors.New("invalid ws_host")
+		}
+		if n.ResetDay < 0 || n.ResetDay > 31 {
+			return errors.New("reset_day must be 0..31")
+		}
+		if n.UserBillingFactor < 0 || n.UserBillingFactor > 1000 {
+			return errors.New("user_billing_factor must be 0..1000 (percent, 0 = auto)")
+		}
+		return nil
+	}
 	if !sniRe.MatchString(n.RealitySNI) {
 		return errors.New("invalid reality_sni")
 	}
@@ -354,6 +380,9 @@ func RenderXray(n *model.Node) ([]byte, error) {
 	if err := ValidateNode(n); err != nil {
 		return nil, err
 	}
+	if n.IsVLESSWS() {
+		return nil, errors.New("vless_ws nodes do not use generated Xray config")
+	}
 	cfg := xrayConfig{
 		Log: map[string]any{"loglevel": "warning"},
 		API: map[string]any{"tag": "api", "services": []string{"HandlerService", "StatsService"}},
@@ -426,6 +455,9 @@ func RenderHaproxy(n *model.Node) ([]byte, error) {
 	if err := ValidateNode(n); err != nil {
 		return nil, err
 	}
+	if n.IsVLESSWS() {
+		return nil, errors.New("vless_ws nodes do not use HAProxy")
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "global\n    maxconn 4096\n\n")
 	fmt.Fprintf(&b, "defaults\n    mode tcp\n    timeout connect 5s\n    timeout client 60s\n    timeout server 60s\n    timeout tunnel 1h\n\n")
@@ -449,6 +481,9 @@ func RenderHaproxy(n *model.Node) ([]byte, error) {
 func RenderHaproxyMap(n *model.Node) ([]byte, error) {
 	if err := ValidateNode(n); err != nil {
 		return nil, err
+	}
+	if n.IsVLESSWS() {
+		return nil, errors.New("vless_ws nodes do not use HAProxy")
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s alloy_reality\n", strings.ToLower(n.RealitySNI))
@@ -476,6 +511,9 @@ func RenderShadowTLSArgs(n *model.Node) ([]byte, error) {
 	if err := ValidateNode(n); err != nil {
 		return nil, err
 	}
+	if n.IsVLESSWS() {
+		return nil, errors.New("vless_ws nodes do not use ShadowTLS")
+	}
 	tlsArg, err := shadowTLSArg(n.ShadowTLSSNI, n.ShadowTLSTarget)
 	if err != nil {
 		return nil, err
@@ -495,6 +533,12 @@ func RenderShadowTLSArgs(n *model.Node) ([]byte, error) {
 
 // RenderStatic returns all static files for a node and their combined hash.
 func RenderStatic(n *model.Node) ([]model.StaticFile, string, error) {
+	if err := ValidateNode(n); err != nil {
+		return nil, "", err
+	}
+	if n.IsVLESSWS() {
+		return []model.StaticFile{}, "", nil
+	}
 	xrayCfg, err := RenderXray(n)
 	if err != nil {
 		return nil, "", err

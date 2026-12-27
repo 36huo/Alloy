@@ -750,7 +750,7 @@ func (a *Agent) computeDesired(cfg *model.ConfigPayload, draining bool, now time
 			Username:     u.Username,
 			RealityEmail: model.RealityEmail(u.ID),
 			UUID:         u.UUID,
-			Flow:         "xtls-rprx-vision",
+			Flow:         a.cfg.VlessFlow,
 			SSEmail:      model.SSEmail(u.ID),
 			SSKey:        u.SSKey,
 		})
@@ -799,16 +799,21 @@ func (a *Agent) syncUsers(ctx context.Context, users []model.DesiredUser) (int, 
 			Email: u.SSEmail, Protocol: xrayapi.ProtoSS2022, SSKey: u.SSKey,
 		}
 	}
+	type syncJob struct {
+		tag     string
+		desired map[string]xrayapi.UserSpec
+	}
+	var jobs []syncJob
+	if strings.TrimSpace(a.cfg.VlessInboundTag) != "" {
+		jobs = append(jobs, syncJob{tag: a.cfg.VlessInboundTag, desired: reality})
+	}
+	if a.cfg.ManageSS {
+		jobs = append(jobs, syncJob{tag: model.SSInboundTag, desired: ss})
+	}
 	var msgs []string
 	ok := true
 	stateChanged := false
-	for _, job := range []struct {
-		tag     string
-		desired map[string]xrayapi.UserSpec
-	}{
-		{model.RealityInboundTag, reality},
-		{model.SSInboundTag, ss},
-	} {
+	for _, job := range jobs {
 		callCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		actual, err := a.backend.ListUsers(callCtx, job.tag)
 		cancel()

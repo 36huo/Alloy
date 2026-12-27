@@ -232,3 +232,27 @@ func TestRenderXrayCustomRules(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateNodeVLESSWS(t *testing.T) {
+	n := &model.Node{
+		NodeType: "vless_ws", Name: "ws-1", PublicHost: "ws.example.com", PublicPort: 443,
+		TLSSNI: "ws.example.com", WSPath: "/ws", WSHost: "cdn.example.com", Enabled: true,
+	}
+	if err := ValidateNode(n); err != nil {
+		t.Fatalf("valid vless_ws node rejected: %v", err)
+	}
+	files, hash, err := RenderStatic(n)
+	if err != nil || len(files) != 0 || hash != "" {
+		t.Fatalf("vless_ws node should not render static files: files=%d hash=%q err=%v", len(files), hash, err)
+	}
+	bad := *n
+	bad.WSPath = "ws"
+	if err := ValidateNode(&bad); err == nil {
+		t.Fatal("expected error for ws_path without leading slash")
+	}
+	bad = *n
+	bad.TLSSNI = "bad sni"
+	if err := ValidateNode(&bad); err == nil {
+		t.Fatal("expected error for invalid tls_sni")
+	}
+}

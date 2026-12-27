@@ -28,11 +28,15 @@ jobs:
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
               -ldflags "-s -w -X main.version=${version}" \
               -o "dist/alloy-controller-linux-${arch}" ./cmd/controller
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
+              -ldflags "-s -w -X main.version=${version}" \
+              -o "dist/alloy-agent-lite-linux-${arch}" ./cmd/agent-lite
           done
           cp deploy.sh dist/deploy.sh
           cp deploy-controller.sh dist/deploy-controller.sh
+          cp deploy-agent-lite.sh dist/deploy-agent-lite.sh
           cp deploy/ubuntu-install-base.sh dist/ubuntu-install-base.sh
-          (cd dist && sha256sum alloy-* deploy.sh > SHA256SUMS)
+          (cd dist && sha256sum alloy-* deploy.sh deploy-controller.sh deploy-agent-lite.sh > SHA256SUMS)
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
