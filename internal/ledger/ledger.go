@@ -5,10 +5,61 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
+	"time"
 
 	"alloy/internal/model"
 )
+
+// MaxCounterValue caps both individual counter entries and aggregate sums
+// (1 EiB). Real traffic is far below this, and the cap keeps uint64/int64
+// arithmetic well away from overflow.
+const MaxCounterValue uint64 = 1 << 60
+
+func saturatingAdd(a, b uint64) uint64 {
+	if a >= MaxCounterValue || b >= MaxCounterValue-a {
+		return MaxCounterValue
+	}
+	return a + b
+}
+
+func validCycle(s string) bool {
+	if len(s) != 8 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	_, err := time.Parse("20060102", s)
+	return err == nil
+}
+
+// IsValidEntry reports whether a ledger entry is structurally valid and
+// within safe numeric bounds. Entries from peers/controllers are filtered
+// through this before merging.
+func IsValidEntry(e model.CounterEntry) bool {
+	if e.OriginID <= 0 || e.UserID <= 0 {
+		return false
+	}
+	switch e.Protocol {
+	case "reality", "shadowsocks":
+	default:
+		return false
+	}
+	if !validCycle(e.Cycle) {
+		return false
+	}
+	if len(e.Epoch) == 0 || len(e.Epoch) > 128 || strings.ContainsAny(e.Epoch, " \t\r\n") {
+		return false
+	}
+	if e.Uplink > MaxCounterValue || e.Downlink > MaxCounterValue {
+		return false
+	}
+	return true
+}
 
 type Key struct {
 	OriginID int64
@@ -37,6 +88,9 @@ func (l *Ledger) Load(entries []model.CounterEntry) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, e := range entries {
+		if !IsValidEntry(e) {
+			continue
+		}
 		k := keyOf(e)
 		cur, ok := l.entries[k]
 		if !ok || e.Uplink > cur.Uplink || e.Downlink > cur.Downlink {
@@ -61,6 +115,9 @@ func (l *Ledger) Merge(entries []model.CounterEntry) bool {
 	defer l.mu.Unlock()
 	changed := false
 	for _, e := range entries {
+		if !IsValidEntry(e) {
+			continue
+		}
 		k := keyOf(e)
 		cur, ok := l.entries[k]
 		if !ok {
@@ -92,8 +149,8 @@ func (l *Ledger) AddDelta(originID int64, epoch string, userID int64, cycle, pro
 	if !ok {
 		e = model.CounterEntry{OriginID: originID, Epoch: epoch, UserID: userID, Cycle: cycle, Protocol: protocol}
 	}
-	e.Uplink += up
-	e.Downlink += down
+	e.Uplink = saturatingAdd(e.Uplink, up)
+	e.Downlink = saturatingAdd(e.Downlink, down)
 	l.entries[k] = e
 	return e
 }
@@ -136,8 +193,8 @@ func (l *Ledger) SumUserCycle(userID int64, cycle string) (up, down uint64) {
 	defer l.mu.RUnlock()
 	for _, e := range l.entries {
 		if e.UserID == userID && e.Cycle == cycle {
-			up += e.Uplink
-			down += e.Downlink
+			up = saturatingAdd(up, e.Uplink)
+			down = saturatingAdd(down, e.Downlink)
 		}
 	}
 	return
@@ -150,8 +207,8 @@ func (l *Ledger) SumUserCycleProtocol(userID int64, cycle string) map[string]mod
 	for _, e := range l.entries {
 		if e.UserID == userID && e.Cycle == cycle {
 			u := out[e.Protocol]
-			u.Uplink += int64(e.Uplink)
-			u.Downlink += int64(e.Downlink)
+			u.Uplink = saturatingInt64(u.Uplink, e.Uplink)
+			u.Downlink = saturatingInt64(u.Downlink, e.Downlink)
 			out[e.Protocol] = u
 		}
 	}
@@ -197,11 +254,22 @@ func (l *Ledger) SumUserCycleByNode(userID int64, cycle string) map[int64]map[st
 			out[e.OriginID] = map[string]model.UserUsage{}
 		}
 		u := out[e.OriginID][e.Protocol]
-		u.Uplink += int64(e.Uplink)
-		u.Downlink += int64(e.Downlink)
+		u.Uplink = saturatingInt64(u.Uplink, e.Uplink)
+		u.Downlink = saturatingInt64(u.Downlink, e.Downlink)
 		out[e.OriginID][e.Protocol] = u
 	}
 	return out
+}
+
+func saturatingInt64(cur int64, add uint64) int64 {
+	if cur < 0 {
+		cur = 0
+	}
+	v := uint64(cur)
+	if v >= MaxCounterValue || add >= MaxCounterValue-v {
+		return int64(MaxCounterValue)
+	}
+	return int64(v + add)
 }
 
 // DigestEntries returns a deterministic digest of a set of ledger entries.

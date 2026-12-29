@@ -431,13 +431,46 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "node not found")
 		return
 	}
+	// First disable the node and push the signed config with Disabled=true.
+	// Only when the revocation is delivered do we remove the node row; if the
+	// node is offline we keep it disabled so the poller (and later delete
+	// retries) can still revoke it once it comes back online.
+	n.Enabled = false
+	if err := s.store.UpdateNode(n); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.bumpConfigVersion()
+	revVersion := s.store.ConfigVersion()
+	pushErr := error(nil)
+	if strings.TrimSpace(n.APIURL) != "" {
+		rev, err := s.buildRevocationConfig(revVersion)
+		if err != nil {
+			pushErr = err
+		} else {
+			var pr model.PutConfigResponse
+			if _, err := s.nodeRequest(r.Context(), n, http.MethodPut, "/v1/config", rev, &pr); err != nil {
+				pushErr = err
+			} else if pr.AppliedVersion < revVersion {
+				pushErr = fmt.Errorf("revocation config not applied (applied=%d want=%d)", pr.AppliedVersion, revVersion)
+			}
+		}
+	}
+	if pushErr != nil {
+		msg := "节点离线，已禁用但尚未完成撤销；节点上线后请重试删除"
+		s.store.AddAudit(adminFrom(r).Username, "node.revoke_pending", fmt.Sprintf("node %d %s: %v", n.ID, n.Name, pushErr))
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok": true, "deleted": false, "revoked": false, "message": msg,
+		})
+		return
+	}
 	if err := s.store.DeleteNode(n.ID); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	s.bumpConfigVersion()
 	s.store.AddAudit(adminFrom(r).Username, "node.delete", fmt.Sprintf("node %d %s", n.ID, n.Name))
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": true, "revoked": true})
 }
 
 func (s *Server) handleNodeDrain(w http.ResponseWriter, r *http.Request) {
@@ -720,7 +753,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if passwordChanged {
+	if passwordChanged || !u.Enabled || (u.ExpiresAt > 0 && time.Now().Unix() > u.ExpiresAt) {
 		_ = s.store.DeleteUserSessions(u.ID)
 	}
 	s.bumpConfigVersion()
@@ -784,6 +817,9 @@ func (s *Server) handleBatchUpdateUsers(w http.ResponseWriter, r *http.Request) 
 		if err := s.store.UpdateUser(u); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
+		}
+		if !u.Enabled || (u.ExpiresAt > 0 && time.Now().Unix() > u.ExpiresAt) {
+			_ = s.store.DeleteUserSessions(u.ID)
 		}
 		updated++
 	}

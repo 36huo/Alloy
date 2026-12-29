@@ -29,6 +29,7 @@ type persistedState struct {
 	NodeQuotaTx         uint64                     `json:"node_quota_tx,omitempty"`
 	Draining            bool                       `json:"draining,omitempty"`
 	StaticHash          string                     `json:"static_hash,omitempty"`
+	StaticVersion       int64                      `json:"static_version,omitempty"`
 	AppliedUsers        map[string]string          `json:"applied_users,omitempty"`
 }
 

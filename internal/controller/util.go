@@ -23,3 +23,25 @@ func checkPassword(hash, pw string) bool {
 }
 
 func HashPasswordForInit(pw string) (string, error) { return hashPassword(pw) }
+
+const maxInt64Value int64 = 1<<63 - 1
+
+func safeUsageInt64(v uint64) int64 {
+	if v > uint64(maxInt64Value) {
+		return maxInt64Value
+	}
+	return int64(v)
+}
+
+func safeAddInt64(a, b int64) int64 {
+	if a < 0 {
+		a = 0
+	}
+	if b < 0 {
+		b = 0
+	}
+	if a > maxInt64Value-b {
+		return maxInt64Value
+	}
+	return a + b
+}

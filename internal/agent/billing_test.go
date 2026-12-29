@@ -1,6 +1,10 @@
 package agent
 
-import "testing"
+import (
+	"testing"
+
+	"alloy/internal/ledger"
+)
 
 func TestApplyBillingFactor(t *testing.T) {
 	cases := []struct {
@@ -14,6 +18,7 @@ func TestApplyBillingFactor(t *testing.T) {
 		{3, 150, 4},
 		{-5, 200, 0},
 		{10, 0, 10},
+		{1 << 62, 1000, ledger.MaxCounterValue},
 	}
 	for _, c := range cases {
 		if got := applyBillingFactor(c.val, c.factor); got != c.want {

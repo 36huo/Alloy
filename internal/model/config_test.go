@@ -40,3 +40,42 @@ func TestSignVerifyConfig(t *testing.T) {
 		t.Fatal("public key encoding failed")
 	}
 }
+
+func TestSignVerifyStatic(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := StaticRequest{
+		Version: 7,
+		Hash:    "hash1",
+		Files:   []StaticFile{{Path: "/a", Content: "x", Mode: "0644"}},
+	}
+	if err := SignStatic(priv, &req); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyStatic(pub, req); err != nil {
+		t.Fatalf("valid static request rejected: %v", err)
+	}
+	// Tampered path/content/version/hash must invalidate signature.
+	bad := req
+	bad.Files = append([]StaticFile(nil), req.Files...)
+	bad.Files[0].Path = "/etc/passwd"
+	if err := VerifyStatic(pub, bad); err == nil {
+		t.Fatal("expected tampered path signature failure")
+	}
+	bad = req
+	bad.Version = 8
+	if err := VerifyStatic(pub, bad); err == nil {
+		t.Fatal("expected tampered version signature failure")
+	}
+	bad = req
+	bad.Signature = ""
+	if err := VerifyStatic(pub, bad); err == nil {
+		t.Fatal("expected missing signature failure")
+	}
+	otherPub, _, _ := ed25519.GenerateKey(nil)
+	if err := VerifyStatic(otherPub, req); err == nil {
+		t.Fatal("expected wrong key failure")
+	}
+}

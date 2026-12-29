@@ -505,7 +505,12 @@ async function renderNodes(root){
   $$('[data-del]', root).forEach(b => b.onclick = async () => {
     const n = nodes.find(x => x.id == b.dataset.del);
     if (!confirm(`删除节点 ${n.name}？节点配置和状态会被删除；已经合并到账本的流量统计仍会保留，并在用户详情中显示为已删除节点。`)) return;
-    try { await api(`/api/nodes/${n.id}`, {method:'DELETE'}); toast('节点已删除'); render(); } catch(e){ toast(e.message, true); }
+    try {
+      const r = await api(`/api/nodes/${n.id}`, {method:'DELETE'});
+      if (r && r.deleted === false) toast(r.message || '节点离线，已禁用但尚未完成撤销，请稍后重试删除', true);
+      else toast('节点已删除并已下发撤销配置');
+      render();
+    } catch(e){ toast(e.message, true); }
   });
   $$('[data-bundle]', root).forEach(b => b.onclick = async () => {
     try {

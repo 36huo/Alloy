@@ -27,18 +27,17 @@ func writeSubErr(w http.ResponseWriter, status int, msg string) {
 func (s *Server) subscriptionUser(r *http.Request) (*model.User, int, string) {
 	token := r.PathValue("token")
 	if token == "" {
-		return nil, http.StatusNotFound, "subscription not found"
+		return nil, http.StatusForbidden, ""
 	}
 	u, err := s.store.GetUserBySubToken(token)
 	if err != nil || u == nil {
-		return nil, http.StatusNotFound, "subscription not found"
+		// Return the same bare 403 for unknown tokens as for disabled/expired
+		// accounts or User-Agent mismatches, so token existence is not leaked.
+		return nil, http.StatusForbidden, ""
 	}
 	now := time.Now().Unix()
-	if !u.Enabled {
-		return nil, http.StatusForbidden, "user disabled"
-	}
-	if u.ExpiresAt > 0 && now > u.ExpiresAt {
-		return nil, http.StatusForbidden, "user expired"
+	if !u.Enabled || (u.ExpiresAt > 0 && now > u.ExpiresAt) {
+		return nil, http.StatusForbidden, ""
 	}
 	if !uaAllowed(u.SubUAFilter, r.UserAgent()) {
 		// Do not reveal whether the token exists or why it was rejected.

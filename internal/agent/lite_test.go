@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"testing"
+	"time"
 
 	"alloy/internal/model"
 	"alloy/internal/xrayapi"
@@ -44,5 +45,34 @@ func TestLiteSyncUsersOnlyVLESSInbound(t *testing.T) {
 	spec, found = mock.GetUserSpec(ctx, "vless-ws", model.RealityEmail(1))
 	if !found || spec.UUID != "uuid-2" {
 		t.Fatalf("rotated UUID not applied: found=%v spec=%+v", found, spec)
+	}
+}
+
+func TestComputeDesiredNodeDisabledOrRemoved(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.StateDir = t.TempDir()
+	cfg.APIToken = "token-123456"
+	cfg.ClusterSecret = "secret-123456"
+	cfg.NodeID = 1
+	a, err := NewWithBackend(cfg, xrayapi.NewMock(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := model.ConfigUser{ID: 1, Username: "u1", UUID: "uuid-1", SSKey: "ss-key", Enabled: true}
+	mk := func(nodes []model.ConfigNode) *model.ConfigPayload {
+		return &model.ConfigPayload{
+			Settings: model.ConfigSettings{DefaultResetDay: 1, Timezone: "UTC"},
+			Users:    []model.ConfigUser{user},
+			Nodes:    nodes,
+		}
+	}
+	if got := a.computeDesired(mk([]model.ConfigNode{{ID: 1, Policy: model.NodePolicy{Disabled: true}}}), false, time.Now()); len(got) != 0 {
+		t.Fatalf("disabled node should have no desired users, got %d", len(got))
+	}
+	if got := a.computeDesired(mk([]model.ConfigNode{{ID: 2}}), false, time.Now()); len(got) != 0 {
+		t.Fatalf("node removed from config should have no desired users, got %d", len(got))
+	}
+	if got := a.computeDesired(mk([]model.ConfigNode{{ID: 1}}), false, time.Now()); len(got) != 1 {
+		t.Fatalf("enabled node should have 1 desired user, got %d", len(got))
 	}
 }

@@ -52,6 +52,10 @@ func (s *Server) pollAll(ctx context.Context) {
 		wg.Add(1)
 		go func(node model.Node) {
 			defer wg.Done()
+			if !node.Enabled {
+				s.pollDisabledNode(ctx, &node, sc)
+				return
+			}
 			s.pollNode(ctx, &node, sc)
 		}(n)
 	}
@@ -159,6 +163,30 @@ func legacyStaticAgent(version string) bool {
 	return minor < 1 || (minor == 1 && patch < 12)
 }
 
+// pollDisabledNode only delivers a newer signed config (which carries the
+// disabled policy so the agent removes all users), and never pulls usage,
+// pushes static files or refreshes node status.
+func (s *Server) pollDisabledNode(ctx context.Context, node *model.Node, sc model.SignedConfig) {
+	var h model.Health
+	if _, err := s.nodeRequest(ctx, node, http.MethodGet, "/v1/health", nil, &h); err != nil {
+		s.logThrottled("poll-disabled-"+itoa(node.ID), 60*time.Second, "controller: disabled node %d (%s) unreachable: %v", node.ID, node.Name, err)
+		return
+	}
+	if h.ConfigVersion < sc.Version {
+		rev, err := s.buildRevocationConfig(sc.Version)
+		if err != nil {
+			s.logThrottled("config-revoke-"+itoa(node.ID), 60*time.Second, "controller: build revocation config for disabled node %d: %v", node.ID, err)
+			return
+		}
+		var pr model.PutConfigResponse
+		if _, err := s.nodeRequest(ctx, node, http.MethodPut, "/v1/config", rev, &pr); err != nil {
+			s.logThrottled("config-push-disabled-"+itoa(node.ID), 60*time.Second, "controller: push disabled config node %d: %v", node.ID, err)
+		} else if pr.AppliedVersion < sc.Version {
+			s.logThrottled("config-push-disabled-verify-"+itoa(node.ID), 60*time.Second, "controller: disabled node %d did not apply revocation config (applied=%d want=%d)", node.ID, pr.AppliedVersion, sc.Version)
+		}
+	}
+}
+
 func (s *Server) pollNode(ctx context.Context, node *model.Node, sc model.SignedConfig) {
 	var h model.Health
 	if _, err := s.nodeRequest(ctx, node, http.MethodGet, "/v1/health", nil, &h); err != nil {
@@ -180,12 +208,17 @@ func (s *Server) pollNode(ctx context.Context, node *model.Node, sc model.Signed
 		if err != nil {
 			s.logThrottled("static-render-"+itoa(node.ID), 60*time.Second, "controller: render static node %d: %v", node.ID, err)
 		} else if hash != h.StaticHash {
-			var sr model.StaticResponse
-			if _, err := s.nodeRequest(ctx, node, http.MethodPut, "/v1/static", model.StaticRequest{Hash: hash, Files: files}, &sr); err != nil {
-				s.logThrottled("static-push-"+itoa(node.ID), 60*time.Second, "controller: push static node %d: %v", node.ID, err)
-			} else if sr.Applied {
-				staticHash = sr.Hash
-				_ = s.store.UpdateNodeStaticHash(node.ID, hash)
+			req := model.StaticRequest{Version: sc.Version, Hash: hash, Files: files}
+			if err := model.SignStatic(s.signingPriv, &req); err != nil {
+				s.logThrottled("static-sign-"+itoa(node.ID), 60*time.Second, "controller: sign static node %d: %v", node.ID, err)
+			} else {
+				var sr model.StaticResponse
+				if _, err := s.nodeRequest(ctx, node, http.MethodPut, "/v1/static", req, &sr); err != nil {
+					s.logThrottled("static-push-"+itoa(node.ID), 60*time.Second, "controller: push static node %d: %v", node.ID, err)
+				} else if sr.Applied {
+					staticHash = sr.Hash
+					_ = s.store.UpdateNodeStaticHash(node.ID, hash)
+				}
 			}
 		}
 	}
@@ -198,10 +231,13 @@ func (s *Server) pollNode(ctx context.Context, node *model.Node, sc model.Signed
 			if msg == "" {
 				msg = "config push failed: " + err.Error()
 			}
-		} else if pr.AppliedVersion > 0 {
+		} else if pr.AppliedVersion >= sc.Version {
 			appliedVer = pr.AppliedVersion
 		} else {
-			appliedVer = sc.Version
+			if msg == "" {
+				msg = "config push not applied"
+			}
+			s.logThrottled("config-push-verify-"+itoa(node.ID), 60*time.Second, "controller: node %d did not apply config (applied=%d want=%d)", node.ID, pr.AppliedVersion, sc.Version)
 		}
 	}
 

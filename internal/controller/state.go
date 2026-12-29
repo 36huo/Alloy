@@ -38,8 +38,8 @@ func (s *Server) computeUserViews(now time.Time) ([]model.UserView, error) {
 		start, next := model.CycleBounds(now, effReset, loc)
 		cycle := model.CycleKey(start)
 		up, down := s.usage.SumUserCycle(u.ID, cycle)
-		usedUp, usedDown := int64(up), int64(down)
-		used := usedUp + usedDown
+		usedUp, usedDown := safeUsageInt64(up), safeUsageInt64(down)
+		used := safeAddInt64(usedUp, usedDown)
 		reason := ""
 		if !u.Enabled {
 			reason = "disabled"
@@ -92,7 +92,7 @@ func (s *Server) nodeViews(now time.Time) ([]NodeView, []model.UserView, error) 
 		if st, ok := statuses[n.ID]; ok {
 			stCopy := st
 			nv.Status = &stCopy
-			nv.Online = now.Unix()-st.LastSeen <= 60
+			nv.Online = n.Enabled && now.Unix()-st.LastSeen <= 60
 			nv.NICRxCycle = int64(st.ProviderRX)
 			nv.NICTxCycle = int64(st.ProviderTX)
 			nv.ProviderCounted = int64(st.ProviderCounted)

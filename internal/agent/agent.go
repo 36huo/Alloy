@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -169,7 +170,7 @@ func (a *Agent) kickReconcile() {
 	}
 }
 
-func (a *Agent) persist() {
+func (a *Agent) persist() error {
 	a.saveMu.Lock()
 	defer a.saveMu.Unlock()
 	a.mu.Lock()
@@ -178,11 +179,13 @@ func (a *Agent) persist() {
 	a.mu.Unlock()
 	if err != nil {
 		log.Printf("agent: marshal state: %v", err)
-		return
+		return err
 	}
 	if err := writeStateBytes(a.cfg.StateDir, b); err != nil {
 		log.Printf("agent: save state: %v", err)
+		return err
 	}
+	return nil
 }
 
 func (a *Agent) Run(ctx context.Context) error {
@@ -358,16 +361,38 @@ func readJSONBody(r *http.Request, v any) error {
 	return nil
 }
 
-func policyForNode(cfg *model.ConfigPayload, nodeID int64) model.NodePolicy {
+func configNodePolicy(cfg *model.ConfigPayload, nodeID int64) (model.NodePolicy, bool) {
 	if cfg == nil {
-		return model.NodePolicy{}
+		return model.NodePolicy{}, false
 	}
 	for _, n := range cfg.Nodes {
 		if n.ID == nodeID {
-			return n.Policy
+			return n.Policy, true
 		}
 	}
-	return model.NodePolicy{}
+	return model.NodePolicy{}, false
+}
+
+func policyForNode(cfg *model.ConfigPayload, nodeID int64) model.NodePolicy {
+	p, _ := configNodePolicy(cfg, nodeID)
+	return p
+}
+
+// selfInactive reports whether this node is disabled or absent from the
+// current signed config. Deleted/revoked nodes are removed from cfg.Nodes, so
+// absence is treated as inactive.
+func (a *Agent) selfInactiveLocked() bool {
+	if a.cfgPayload == nil {
+		return false
+	}
+	p, present := configNodePolicy(a.cfgPayload, a.nodeIDLocked())
+	return !present || p.Disabled
+}
+
+func (a *Agent) selfInactive() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.selfInactiveLocked()
 }
 
 func settingsFor(cfg *model.ConfigPayload) (int, *time.Location) {
@@ -501,13 +526,25 @@ func (a *Agent) acceptSignedConfig(sc model.SignedConfig) (bool, error) {
 		return false, nil
 	}
 	scCopy := sc
+	prevOwned := a.ownedConfig
+	prevPayload := a.cfgPayload
+	prevStConfig := a.st.Config
 	a.ownedConfig = &scCopy
 	a.cfgPayload = payload
 	a.st.Config = &scCopy
 	cutoff := time.Now().AddDate(0, 0, -90).Format("20060102")
 	a.ledger.PruneBefore(cutoff)
 	a.mu.Unlock()
-	a.persist()
+	if err := a.persist(); err != nil {
+		// Roll back the in-memory config if it could not be persisted; a node
+		// that restarts with the old config must not be considered revoked.
+		a.mu.Lock()
+		a.ownedConfig = prevOwned
+		a.cfgPayload = prevPayload
+		a.st.Config = prevStConfig
+		a.mu.Unlock()
+		return false, fmt.Errorf("persist config: %w", err)
+	}
 	log.Printf("agent: accepted config version %d", payload.Version)
 	a.kickReconcile()
 	return true, nil
@@ -527,6 +564,52 @@ func (a *Agent) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, model.PutConfigResponse{AppliedVersion: a.currentVersion(), Updated: updated})
 }
 
+func validateStaticFiles(files []model.StaticFile) error {
+	if len(files) == 0 {
+		return fmt.Errorf("no static files")
+	}
+	expectedModes := map[string]string{
+		configgen.XrayConfigPath:    "0600",
+		configgen.HaproxyConfigPath: "0644",
+		configgen.ShadowTLSArgsPath: "0600",
+		configgen.HaproxyMapPath:    "0644",
+	}
+	seen := map[string]bool{}
+	for _, f := range files {
+		wantMode, ok := expectedModes[f.Path]
+		if !ok {
+			return fmt.Errorf("static path not allowed: %q", f.Path)
+		}
+		if seen[f.Path] {
+			return fmt.Errorf("duplicate static path: %q", f.Path)
+		}
+		seen[f.Path] = true
+		if f.Mode != wantMode {
+			return fmt.Errorf("invalid mode for %s: %q (want %s)", f.Path, f.Mode, wantMode)
+		}
+	}
+	return nil
+}
+
+func (a *Agent) verifyStaticRequest(req model.StaticRequest) error {
+	if strings.TrimSpace(req.Hash) == "" || req.Hash != configgen.HashFiles(req.Files) {
+		return fmt.Errorf("static hash mismatch")
+	}
+	if err := validateStaticFiles(req.Files); err != nil {
+		return err
+	}
+	if err := model.VerifyStatic(a.getControllerPublicKey(), req); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	cur := a.st.StaticVersion
+	a.mu.Unlock()
+	if req.Version < cur {
+		return fmt.Errorf("stale static config version %d (current %d)", req.Version, cur)
+	}
+	return nil
+}
+
 func (a *Agent) handlePutStatic(w http.ResponseWriter, r *http.Request) {
 	if !a.cfg.ManageStatic {
 		writeJSON(w, http.StatusOK, model.StaticResponse{Applied: false, Message: "manage_static disabled"})
@@ -537,7 +620,11 @@ func (a *Agent) handlePutStatic(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "bad request"})
 		return
 	}
-	if err := a.applyStatic(r.Context(), req.Files, req.Hash); err != nil {
+	if err := a.verifyStaticRequest(req); err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": err.Error()})
+		return
+	}
+	if err := a.applyStatic(r.Context(), req.Files, req.Hash, req.Version); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
@@ -545,10 +632,20 @@ func (a *Agent) handlePutStatic(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Agent) handleSync(w http.ResponseWriter, r *http.Request) {
+	if a.selfInactive() {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "node disabled"})
+		return
+	}
 	var req model.SyncRequest
 	if err := readJSONBody(r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "bad request"})
 		return
+	}
+	for _, e := range req.Ledger {
+		if !ledger.IsValidEntry(e) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid ledger entry"})
+			return
+		}
 	}
 	// Peer sync only exchanges the distributed usage ledger. Configuration is
 	// accepted exclusively from the Controller API (authenticated with api_token
@@ -575,10 +672,20 @@ func (a *Agent) configSnapshot() (*model.SignedConfig, int64) {
 	return &sc, a.cfgPayload.Version
 }
 
-func (a *Agent) applyStatic(ctx context.Context, files []model.StaticFile, hash string) error {
+func (a *Agent) applyStatic(ctx context.Context, files []model.StaticFile, hash string, version int64) error {
+	if err := validateStaticFiles(files); err != nil {
+		return err
+	}
+	if strings.TrimSpace(hash) == "" || hash != configgen.HashFiles(files) {
+		return fmt.Errorf("static hash mismatch")
+	}
 	var xrayChanged, haproxyChanged, shadowChanged bool
 	for _, f := range files {
 		path := a.localPath(f.Path)
+		if path == "" {
+			return fmt.Errorf("static path not allowed: %q", f.Path)
+		}
+		path = filepath.Clean(path)
 		mode := os.FileMode(0644)
 		if m, e := strconv.ParseUint(f.Mode, 8, 32); e == nil {
 			mode = os.FileMode(m)
@@ -634,8 +741,11 @@ func (a *Agent) applyStatic(ctx context.Context, files []model.StaticFile, hash 
 	}
 	a.mu.Lock()
 	a.st.StaticHash = hash
+	a.st.StaticVersion = version
 	a.mu.Unlock()
-	a.persist()
+	if err := a.persist(); err != nil {
+		errs = append(errs, "persist state: "+err.Error())
+	}
 	if xrayChanged {
 		select {
 		case <-ctx.Done():
@@ -653,22 +763,26 @@ func (a *Agent) localPath(p string) string {
 	switch p {
 	case configgen.XrayConfigPath:
 		if a.cfg.XrayConfigPath != "" {
-			return a.cfg.XrayConfigPath
+			return filepath.Clean(a.cfg.XrayConfigPath)
 		}
+		return p
 	case configgen.HaproxyConfigPath:
 		if a.cfg.HaproxyConfigPath != "" {
-			return a.cfg.HaproxyConfigPath
+			return filepath.Clean(a.cfg.HaproxyConfigPath)
 		}
+		return p
 	case configgen.HaproxyMapPath:
 		if a.cfg.HaproxyConfigPath != "" {
-			return dirOf(a.cfg.HaproxyConfigPath) + "/alloy-routes.map"
+			return filepath.Clean(dirOf(a.cfg.HaproxyConfigPath) + "/alloy-routes.map")
 		}
+		return p
 	case configgen.ShadowTLSArgsPath:
 		if a.cfg.ShadowTLSArgsPath != "" {
-			return a.cfg.ShadowTLSArgsPath
+			return filepath.Clean(a.cfg.ShadowTLSArgsPath)
 		}
+		return p
 	}
-	return p
+	return ""
 }
 
 func dirOf(path string) string {
@@ -723,7 +837,8 @@ func (a *Agent) computeDesired(cfg *model.ConfigPayload, draining bool, now time
 	if cfg == nil || draining {
 		return nil
 	}
-	if policyForNode(cfg, a.nodeID()).ManualDrain {
+	policy, present := configNodePolicy(cfg, a.nodeID())
+	if !present || policy.Disabled || policy.ManualDrain {
 		return nil
 	}
 	defaultReset, loc := settingsFor(cfg)
@@ -742,8 +857,11 @@ func (a *Agent) computeDesired(cfg *model.ConfigPayload, draining bool, now time
 		start, _ := model.CycleBounds(now, effReset, loc)
 		cycle := model.CycleKey(start)
 		up, down := a.ledger.SumUserCycle(u.ID, cycle)
-		if u.QuotaBytes > 0 && up+down >= uint64(u.QuotaBytes) {
-			continue
+		if u.QuotaBytes > 0 {
+			q := uint64(u.QuotaBytes)
+			if up >= q || down >= q-up {
+				continue
+			}
 		}
 		out = append(out, model.DesiredUser{
 			UserID:       u.ID,
@@ -902,7 +1020,17 @@ func applyBillingFactor(v int64, factorPct int) uint64 {
 	if factorPct <= 0 {
 		factorPct = 100
 	}
-	return uint64(v) * uint64(factorPct) / 100
+	val := uint64(v)
+	f := uint64(factorPct)
+	maxU64 := ^uint64(0)
+	if f == 0 || val > maxU64/f {
+		return ledger.MaxCounterValue
+	}
+	res := (val * f) / 100
+	if res > ledger.MaxCounterValue {
+		return ledger.MaxCounterValue
+	}
+	return res
 }
 
 func (a *Agent) collectStats(ctx context.Context) {
@@ -1079,11 +1207,11 @@ func (a *Agent) syncPeers(ctx context.Context) {
 	snap := a.ledger.Snapshot()
 	merged := false
 	selfID := a.nodeID()
-	if selfID == 0 {
+	if selfID == 0 || a.selfInactive() {
 		return
 	}
 	for _, peer := range cfg.Nodes {
-		if peer.ID == selfID || strings.TrimSpace(peer.APIURL) == "" {
+		if peer.ID == selfID || peer.Policy.Disabled || strings.TrimSpace(peer.APIURL) == "" {
 			continue
 		}
 		url := strings.TrimRight(peer.APIURL, "/") + "/v1/sync"

@@ -20,17 +20,33 @@ func (s *Server) currentUser(r *http.Request) *model.User {
 		return nil
 	}
 	uid, exp, err := s.store.GetUserSession(c.Value)
-	if err != nil || uid == 0 || time.Now().Unix() > exp {
+	if err != nil || uid == 0 {
 		return nil
 	}
-	u, _ := s.store.GetUser(uid)
+	now := time.Now().Unix()
+	if now > exp {
+		_ = s.store.DeleteUserSession(c.Value)
+		return nil
+	}
+	u, err := s.store.GetUser(uid)
+	if err != nil || u == nil || !u.Enabled || (u.ExpiresAt > 0 && now > u.ExpiresAt) {
+		_ = s.store.DeleteUserSession(c.Value)
+		return nil
+	}
 	return u
+}
+
+func clearUserSessionCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name: userSessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	})
 }
 
 func (s *Server) requireUser(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u := s.currentUser(r)
 		if u == nil {
+			clearUserSessionCookie(w)
 			writeErr(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
@@ -59,6 +75,11 @@ func (s *Server) handleUserLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if u == nil || u.PasswordHash == "" || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
 		writeErr(w, http.StatusUnauthorized, "用户名或密码错误")
+		return
+	}
+	if !u.Enabled || (u.ExpiresAt > 0 && time.Now().Unix() > u.ExpiresAt) {
+		_ = s.store.DeleteUserSessions(u.ID)
+		writeErr(w, http.StatusForbidden, "账号已禁用或已到期")
 		return
 	}
 	token := randToken(32)

@@ -102,6 +102,7 @@ type SNIRoute struct {
 }
 
 type NodePolicy struct {
+	Disabled             bool   `json:"disabled,omitempty"`
 	ProviderQuotaBytes   int64  `json:"provider_quota_bytes"`
 	ProviderResetDay     int    `json:"provider_reset_day"`
 	ProviderResetTime    string `json:"provider_reset_time"`
@@ -128,6 +129,7 @@ func (p NodePolicy) EffectiveUserBillingFactor() int {
 
 func (n Node) Policy() NodePolicy {
 	return NodePolicy{
+		Disabled:             !n.Enabled,
 		ProviderQuotaBytes:   n.ProviderQuotaBytes,
 		ProviderResetDay:     n.ProviderResetDay,
 		ProviderResetTime:    n.ProviderResetTime,
@@ -310,8 +312,11 @@ type PutConfigResponse struct {
 }
 
 type StaticRequest struct {
-	Hash  string       `json:"hash"`
-	Files []StaticFile `json:"files"`
+	Version   int64        `json:"version"`
+	Hash      string       `json:"hash"`
+	Files     []StaticFile `json:"files"`
+	Algorithm string       `json:"algorithm,omitempty"`
+	Signature string       `json:"signature,omitempty"`
 }
 
 type StaticResponse struct {

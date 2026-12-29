@@ -235,6 +235,16 @@ func TestEndToEndDistributed(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected UA-mismatch subscription 403, got %d", resp.StatusCode)
 	}
+	// Unknown token must look identical to an existing-token rejection (bare 403).
+	unknownResp, err := http.Get(ts.URL + "/api/sub/this-token-does-not-exist/clash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknownBody, _ := io.ReadAll(unknownResp.Body)
+	unknownResp.Body.Close()
+	if unknownResp.StatusCode != http.StatusForbidden || len(unknownBody) != 0 {
+		t.Fatalf("unknown token should get bare 403, got status=%d body=%q", unknownResp.StatusCode, unknownBody)
+	}
 
 	// User self-service login.
 	uapi := newAPIClient(t, ts.URL)
@@ -862,6 +872,43 @@ rules:
 		}
 	}
 
+	// Disabled/expired users must lose portal sessions and cannot log in.
+	if code := uapi.do("GET", "/api/user/me", nil, nil); code != 401 {
+		t.Fatalf("disabled user's existing portal session should be invalidated, got %d", code)
+	}
+	if code := uapi.do("PUT", "/api/user/subscription/ua", map[string]string{"ua_filter": "Go-http-client/1.1"}, nil); code != 401 {
+		t.Fatalf("disabled user should not update UA, got %d", code)
+	}
+	if code := uapi.do("POST", "/api/user/login", map[string]string{"username": "bob", "password": bobResp.InitialPassword}, nil); code != 403 {
+		t.Fatalf("disabled user login should be forbidden, got %d", code)
+	}
+	// Re-enable bob, log in, then expire the account and verify session invalidation.
+	if code := api.do("POST", "/api/users/batch", map[string]any{
+		"ids": []int64{bobID}, "enabled": true, "expires_at": int64(2000000000),
+	}, nil); code != 200 {
+		t.Fatalf("re-enable bob: %d", code)
+	}
+	uapi2 := newAPIClient(t, ts.URL)
+	if code := uapi2.do("POST", "/api/user/login", map[string]string{"username": "bob", "password": bobResp.InitialPassword}, nil); code != 200 {
+		t.Fatalf("re-enabled bob login: %d", code)
+	}
+	if code := api.do("POST", "/api/users/batch", map[string]any{
+		"ids": []int64{bobID}, "expires_at": int64(time.Now().Unix() - 10),
+	}, nil); code != 200 {
+		t.Fatalf("expire bob: %d", code)
+	}
+	if code := uapi2.do("GET", "/api/user/me", nil, nil); code != 401 {
+		t.Fatalf("expired user's portal session should be invalidated, got %d", code)
+	}
+	if code := uapi2.do("POST", "/api/user/login", map[string]string{"username": "bob", "password": bobResp.InitialPassword}, nil); code != 403 {
+		t.Fatalf("expired user login should be forbidden, got %d", code)
+	}
+	if code := api.do("POST", "/api/users/batch", map[string]any{
+		"ids": []int64{bobID}, "enabled": true, "expires_at": int64(2000000000),
+	}, nil); code != 200 {
+		t.Fatalf("restore bob after expiry test: %d", code)
+	}
+
 	// Create/update/delete a VLESS+WS lite node through the admin API.
 	var liteResp struct {
 		Node  model.Node `json:"node"`
@@ -902,6 +949,49 @@ rules:
 	if code := api.do("DELETE", "/api/nodes/"+itoa(liteResp.Node.ID), nil, nil); code != 200 {
 		t.Fatalf("delete lite node: %d", code)
 	}
+
+	// Node lifecycle isolation: disabling removes all users, re-enabling
+	// restores them, and deleting pushes a revocation config.
+	if code := api.do("POST", "/api/users/batch", map[string]any{"ids": []int64{bobID}, "enabled": true}, nil); code != 200 {
+		t.Fatalf("re-enable bob before lifecycle test: %d", code)
+	}
+	pollCtx3, pollCancel3 := context.WithCancel(context.Background())
+	defer pollCancel3()
+	go srv.RunPoller(pollCtx3)
+	setEnabled := func(enabled bool) {
+		var resp struct {
+			Node model.Node `json:"node"`
+		}
+		if code := api.do("PUT", "/api/nodes/"+itoa(nodeResp.Node.ID), map[string]any{
+			"node_type": "full", "name": "tokyo-1", "public_host": "203.0.113.10", "public_port": 443,
+			"reality_sni": "www.microsoft.com", "shadowtls_sni": "www.cloudflare.com", "enabled": enabled,
+		}, &resp); code != 200 {
+			t.Fatalf("set node enabled=%v: %d", enabled, code)
+		}
+	}
+	setEnabled(false)
+	waitFor(t, 4*time.Second, "disabled node removes all users", func() bool {
+		r, _ := mock2.ListUsers(context.Background(), model.RealityInboundTag)
+		return len(r) == 0
+	})
+	setEnabled(true)
+	waitFor(t, 4*time.Second, "re-enabled node restores users", func() bool {
+		r, _ := mock2.ListUsers(context.Background(), model.RealityInboundTag)
+		return len(r) == 1 && r[0] == model.RealityEmail(bobID)
+	})
+	var delResp struct {
+		OK      bool   `json:"ok"`
+		Deleted bool   `json:"deleted"`
+		Revoked bool   `json:"revoked"`
+		Message string `json:"message"`
+	}
+	if code := api.do("DELETE", "/api/nodes/"+itoa(nodeResp.Node.ID), nil, &delResp); code != 200 || !delResp.Revoked || !delResp.Deleted {
+		t.Fatalf("delete node revocation: code=%d resp=%+v", code, delResp)
+	}
+	waitFor(t, 4*time.Second, "deleted node removes all users", func() bool {
+		r, _ := mock2.ListUsers(context.Background(), model.RealityInboundTag)
+		return len(r) == 0
+	})
 }
 
 func itoa(v int64) string {
