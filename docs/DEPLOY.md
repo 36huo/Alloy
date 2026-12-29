@@ -121,7 +121,7 @@ systemctl enable --now xray shadowtls haproxy alloy-agent
 
 ### 节点间同步
 
-每个节点按 `sync_interval`（默认 2m）向配置中其他节点的 `POST /v1/sync` 发送自己完整的账本快照。对方合并后返回自己的快照。配置不参与节点间同步，只能从 Controller 的认证 API 下发并由节点用 Controller 公钥验签。
+每个节点按 `sync_interval`（默认 2m）向配置中其他启用节点的 `POST /v1/sync` 发送**自己 origin 的账本条目**并用本节点同步私钥签名；接收方按签名配置中的发送方公钥验签，拒绝 `OriginID != 发送方 NodeID` 的条目，并将自己 origin 的响应签名后返回。请求与响应都不再包含或转发其他节点的 origin 条目；配置不参与节点间同步，只能从 Controller 的认证 API 下发并由节点用 Controller 公钥验签。
 
 ### 配额近似执行
 

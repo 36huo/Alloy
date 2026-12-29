@@ -227,6 +227,18 @@ func (l *Ledger) OwnEntries(originID int64, epoch string) []model.CounterEntry {
 	return out
 }
 
+// ByOrigin returns all entries originating from the given node.
+func (l *Ledger) ByOrigin(originID int64) []model.CounterEntry {
+	snap := l.Snapshot()
+	out := make([]model.CounterEntry, 0)
+	for _, e := range snap {
+		if e.OriginID == originID {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // PruneBefore removes entries whose cycle key sorts before cutoff (YYYYMMDD).
 func (l *Ledger) PruneBefore(cutoff string) int {
 	l.mu.Lock()

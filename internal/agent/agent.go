@@ -689,7 +689,7 @@ func (a *Agent) handleSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, e := range req.Ledger {
-		if !ledger.IsValidEntry(e) {
+		if !ledger.IsValidEntry(e) || e.OriginID != req.NodeID {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid ledger entry"})
 			return
 		}
@@ -702,11 +702,25 @@ func (a *Agent) handleSync(w http.ResponseWriter, r *http.Request) {
 		a.kickReconcile()
 	}
 	_, version := a.configSnapshot()
-	writeJSON(w, http.StatusOK, model.SyncResponse{
+	resp := model.SyncResponse{
 		NodeID:        selfID,
-		Ledger:        a.ledger.Snapshot(),
+		Ledger:        a.ledger.ByOrigin(selfID),
 		ConfigVersion: version,
-	})
+	}
+	respBody, err := json.Marshal(resp)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "encode response"})
+		return
+	}
+	sig, err := model.SignSyncResponse(a.syncPriv, selfID, respBody)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "sign response"})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Alloy-Sync-Signature", sig)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(respBody)
 }
 func (a *Agent) configSnapshot() (*model.SignedConfig, int64) {
 	a.mu.Lock()
@@ -1250,7 +1264,7 @@ func (a *Agent) syncPeers(ctx context.Context) {
 	if cfg == nil {
 		return
 	}
-	snap := a.ledger.Snapshot()
+	snap := a.ledger.ByOrigin(a.nodeID())
 	merged := false
 	selfID := a.nodeID()
 	if selfID == 0 || a.selfInactive() {
@@ -1285,17 +1299,38 @@ func (a *Agent) syncPeers(ctx context.Context) {
 			a.logThrottled("sync-"+strconv.FormatInt(peer.ID, 10), 30*time.Second, "agent: sync peer %d: %v", peer.ID, err)
 			continue
 		}
-		var sr model.SyncResponse
-		decErr := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&sr)
+		rawResp, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		resp.Body.Close()
 		cancel()
-		if resp.StatusCode != 200 || decErr != nil {
-			a.logThrottled("sync-"+strconv.FormatInt(peer.ID, 10), 30*time.Second, "agent: sync peer %d: status=%d decode=%v", peer.ID, resp.StatusCode, decErr)
-			errText := fmt.Sprintf("status=%d decode=%v", resp.StatusCode, decErr)
+		if resp.StatusCode != 200 || readErr != nil {
+			a.logThrottled("sync-"+strconv.FormatInt(peer.ID, 10), 30*time.Second, "agent: sync peer %d: status=%d read=%v body=%s", peer.ID, resp.StatusCode, readErr, strings.TrimSpace(string(rawResp)))
+			errText := fmt.Sprintf("status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(rawResp)))
 			a.updatePeerStatus(peer, func(ps *model.PeerSyncStatus) { ps.OK = false; ps.LastError = errText })
 			continue
 		}
-		if a.ledger.Merge(sr.Ledger) {
+		peerPub, keyErr := model.DecodePublicKey(peer.SyncPublicKey)
+		if keyErr == nil {
+			keyErr = model.VerifySyncResponse(peerPub, peer.ID, rawResp, resp.Header.Get("X-Alloy-Sync-Signature"))
+		}
+		if keyErr != nil {
+			a.logThrottled("sync-verify-"+strconv.FormatInt(peer.ID, 10), 30*time.Second, "agent: sync peer %d response verify: %v", peer.ID, keyErr)
+			a.updatePeerStatus(peer, func(ps *model.PeerSyncStatus) { ps.OK = false; ps.LastError = "response signature: " + keyErr.Error() })
+			continue
+		}
+		var sr model.SyncResponse
+		if err := json.Unmarshal(rawResp, &sr); err != nil || sr.NodeID != peer.ID {
+			a.logThrottled("sync-decode-"+strconv.FormatInt(peer.ID, 10), 30*time.Second, "agent: sync peer %d decode: err=%v node=%d", peer.ID, err, sr.NodeID)
+			a.updatePeerStatus(peer, func(ps *model.PeerSyncStatus) { ps.OK = false; ps.LastError = "decode response" })
+			continue
+		}
+		// Only accept ledger entries that belong to this peer's origin.
+		filtered := make([]model.CounterEntry, 0, len(sr.Ledger))
+		for _, e := range sr.Ledger {
+			if e.OriginID == peer.ID && ledger.IsValidEntry(e) {
+				filtered = append(filtered, e)
+			}
+		}
+		if a.ledger.Merge(filtered) {
 			merged = true
 		}
 		a.updatePeerStatus(peer, func(ps *model.PeerSyncStatus) {
@@ -1303,8 +1338,8 @@ func (a *Agent) syncPeers(ctx context.Context) {
 			ps.LastSuccess = time.Now().Unix()
 			ps.LastError = ""
 			ps.PeerConfigVersion = sr.ConfigVersion
-			ps.PeerLedgerEntries = len(sr.Ledger)
-			ps.PeerLedgerDigest = ledger.DigestEntries(sr.Ledger)
+			ps.PeerLedgerEntries = len(filtered)
+			ps.PeerLedgerDigest = ledger.DigestEntries(filtered)
 		})
 	}
 	if merged {

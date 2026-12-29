@@ -180,3 +180,28 @@ func TestSignVerifySyncRequest(t *testing.T) {
 		t.Fatal("static signature must not verify as sync signature")
 	}
 }
+
+func TestSignVerifySyncResponse(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"node_id":2,"ledger":[]}`)
+	sig, err := SignSyncResponse(priv, 2, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifySyncResponse(pub, 2, body, sig); err != nil {
+		t.Fatalf("valid sync response rejected: %v", err)
+	}
+	if err := VerifySyncResponse(pub, 2, []byte(`{"node_id":2,"ledger":[1]}`), sig); err == nil {
+		t.Fatal("tampered sync response should fail")
+	}
+	if err := VerifySyncResponse(pub, 3, body, sig); err == nil {
+		t.Fatal("wrong responder id should fail")
+	}
+	reqSig, _ := SignSyncRequest(priv, 2, body)
+	if err := VerifySyncResponse(pub, 2, body, reqSig); err == nil {
+		t.Fatal("sync request signature must not verify as response")
+	}
+}

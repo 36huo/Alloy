@@ -11,9 +11,10 @@ const (
 	configAlgorithm = "ed25519"
 	staticAlgorithm = "ed25519"
 
-	configSignDomain = "alloy-config-v1\n"
-	staticSignDomain = "alloy-static-v1\n"
-	syncSignDomain   = "alloy-sync-v1\n"
+	configSignDomain       = "alloy-config-v1\n"
+	staticSignDomain       = "alloy-static-v1\n"
+	syncSignDomain         = "alloy-sync-v1\n"
+	syncResponseSignDomain = "alloy-sync-response-v1\n"
 )
 
 func domainSignedBytes(domain string, payload []byte) []byte {
@@ -177,6 +178,32 @@ func VerifySyncRequest(pub ed25519.PublicKey, nodeID int64, body []byte, sigB64 
 	signed := domainSignedBytes(prefix, body)
 	if !ed25519.Verify(pub, signed, sig) {
 		return fmt.Errorf("sync signature mismatch")
+	}
+	return nil
+}
+
+// SignSyncResponse signs a peer sync response body with the responder's key.
+func SignSyncResponse(priv ed25519.PrivateKey, nodeID int64, body []byte) (string, error) {
+	if len(priv) != ed25519.PrivateKeySize || nodeID <= 0 {
+		return "", fmt.Errorf("invalid sync signing key or node id")
+	}
+	prefix := fmt.Sprintf("%s%d\n", syncResponseSignDomain, nodeID)
+	signed := domainSignedBytes(prefix, body)
+	return base64.StdEncoding.EncodeToString(ed25519.Sign(priv, signed)), nil
+}
+
+// VerifySyncResponse verifies a peer sync response signature.
+func VerifySyncResponse(pub ed25519.PublicKey, nodeID int64, body []byte, sigB64 string) error {
+	if len(pub) != ed25519.PublicKeySize || nodeID <= 0 || sigB64 == "" {
+		return fmt.Errorf("invalid sync response signature")
+	}
+	sig, err := base64.StdEncoding.DecodeString(sigB64)
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return fmt.Errorf("invalid sync response signature encoding")
+	}
+	prefix := fmt.Sprintf("%s%d\n", syncResponseSignDomain, nodeID)
+	if !ed25519.Verify(pub, domainSignedBytes(prefix, body), sig) {
+		return fmt.Errorf("sync response signature mismatch")
 	}
 	return nil
 }

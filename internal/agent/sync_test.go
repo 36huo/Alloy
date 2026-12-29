@@ -224,8 +224,8 @@ func TestPeerConfigAndLedgerSync(t *testing.T) {
 			return false
 		}
 		p1, p2 := h1.SyncPeers[0], h2.SyncPeers[0]
-		return p1.NodeID == 2 && p1.OK && p1.LastSuccess > 0 && p1.PeerConfigVersion == 1 && p1.PeerLedgerDigest == h2.LedgerDigest &&
-			p2.NodeID == 1 && p2.OK && p2.LastSuccess > 0 && p2.PeerConfigVersion == 1 && p2.PeerLedgerDigest == h1.LedgerDigest
+		return p1.NodeID == 2 && p1.OK && p1.LastSuccess > 0 && p1.PeerConfigVersion == 1 && p1.PeerLedgerEntries > 0 && p1.PeerLedgerDigest != "" &&
+			p2.NodeID == 1 && p2.OK && p2.LastSuccess > 0 && p2.PeerConfigVersion == 1 && p2.PeerLedgerEntries > 0 && p2.PeerLedgerDigest != ""
 	})
 
 	// Unauthorized sync must fail.

@@ -1,7 +1,12 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -74,5 +79,75 @@ func TestComputeDesiredNodeDisabledOrRemoved(t *testing.T) {
 	}
 	if got := a.computeDesired(mk([]model.ConfigNode{{ID: 1}}), false, time.Now()); len(got) != 1 {
 		t.Fatalf("enabled node should have 1 desired user, got %d", len(got))
+	}
+}
+
+func TestSyncRejectsForeignOriginAndSignsResponse(t *testing.T) {
+	cfg := DefaultLiteConfig()
+	cfg.StateDir = t.TempDir()
+	cfg.APIToken = "token-123456"
+	cfg.NodeID = 1
+	a, err := NewWithBackend(cfg, xrayapi.NewMock(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerPub, peerPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	a.cfgPayload = &model.ConfigPayload{
+		Version: 1,
+		Nodes: []model.ConfigNode{
+			{ID: 1},
+			{ID: 2, SyncPublicKey: model.EncodePublicKey(peerPub)},
+		},
+	}
+	a.mu.Unlock()
+	mkReq := func(originID int64) *http.Request {
+		body, _ := json.Marshal(model.SyncRequest{
+			NodeID: 2,
+			Ledger: []model.CounterEntry{{
+				OriginID: originID, Epoch: "e1", UserID: 1, Cycle: "20260101", Protocol: "reality", Uplink: 10, Downlink: 20,
+			}},
+		})
+		sig, err := model.SignSyncRequest(peerPriv, 2, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/v1/sync", bytes.NewReader(body))
+		req.Header.Set("X-Alloy-Sync-Signature", sig)
+		return req
+	}
+	// Entry claiming another origin (1) from sender 2 must be rejected.
+	rec := httptest.NewRecorder()
+	a.handleSync(rec, mkReq(1))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("foreign origin entry should be rejected, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	// Own-origin entry succeeds and response is signed by this node.
+	rec = httptest.NewRecorder()
+	a.handleSync(rec, mkReq(2))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("own origin sync failed: %d body=%s", rec.Code, rec.Body.String())
+	}
+	ownPub, err := model.DecodePublicKey(a.SyncPublicKeyB64())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := model.VerifySyncResponse(ownPub, 1, rec.Body.Bytes(), rec.Header().Get("X-Alloy-Sync-Signature")); err != nil {
+		t.Fatalf("sync response signature invalid: %v", err)
+	}
+	var resp model.SyncResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.NodeID != 1 {
+		t.Fatalf("unexpected response node id %d", resp.NodeID)
+	}
+	for _, e := range resp.Ledger {
+		if e.OriginID != 1 {
+			t.Fatalf("response leaked foreign origin entry: %+v", e)
+		}
 	}
 }
