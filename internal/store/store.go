@@ -133,7 +133,8 @@ func (s *Store) migrate() error {
 			node_type TEXT NOT NULL DEFAULT 'full',
 			ws_path TEXT NOT NULL DEFAULT '',
 			ws_host TEXT NOT NULL DEFAULT '',
-			tls_sni TEXT NOT NULL DEFAULT ''
+			tls_sni TEXT NOT NULL DEFAULT '',
+			sync_public_key TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE TABLE IF NOT EXISTS users (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -216,6 +217,7 @@ func (s *Store) migrate() error {
 			{"ws_path", "TEXT NOT NULL DEFAULT ''"},
 			{"ws_host", "TEXT NOT NULL DEFAULT ''"},
 			{"tls_sni", "TEXT NOT NULL DEFAULT ''"},
+			{"sync_public_key", "TEXT NOT NULL DEFAULT ''"},
 		},
 		"users": {
 			{"password_hash", "TEXT NOT NULL DEFAULT ''"},
@@ -439,7 +441,7 @@ func (s *Store) DeleteSession(token string) error {
 
 // ---- nodes ----
 
-const nodeCols = `id,name,public_host,public_port,reality_sni,reality_target,reality_private_key,reality_public_key,reality_short_id,shadowtls_sni,shadowtls_target,shadowtls_password,shadowtls_port,xray_reality_port,xray_ss_port,xray_api_port,ss_method,ss_server_psk,fallback_target,reset_day,enabled,static_hash,created_at,updated_at,api_url,api_token,provider_quota_bytes,provider_reset_day,provider_reset_time,provider_count_mode,provider_drain_percent,extra_sni_routes,xray_custom_rules,user_billing_factor,manual_drain,node_type,ws_path,ws_host,tls_sni`
+const nodeCols = `id,name,public_host,public_port,reality_sni,reality_target,reality_private_key,reality_public_key,reality_short_id,shadowtls_sni,shadowtls_target,shadowtls_password,shadowtls_port,xray_reality_port,xray_ss_port,xray_api_port,ss_method,ss_server_psk,fallback_target,reset_day,enabled,static_hash,created_at,updated_at,api_url,api_token,provider_quota_bytes,provider_reset_day,provider_reset_time,provider_count_mode,provider_drain_percent,extra_sni_routes,xray_custom_rules,user_billing_factor,manual_drain,node_type,ws_path,ws_host,tls_sni,sync_public_key`
 
 func scanNode(sc interface{ Scan(...any) error }) (*model.Node, error) {
 	n := &model.Node{}
@@ -451,7 +453,7 @@ func scanNode(sc interface{ Scan(...any) error }) (*model.Node, error) {
 		&n.ShadowTLSPassword, &n.ShadowTLSPort, &n.XrayRealityPort, &n.XraySSPort, &n.XrayAPIPort,
 		&n.SSMethod, &n.SSServerPSK, &n.FallbackTarget, &n.ResetDay, &enabled, &n.StaticHash, &n.CreatedAt, &n.UpdatedAt,
 		&n.APIURL, &n.APIToken, &n.ProviderQuotaBytes, &n.ProviderResetDay, &n.ProviderResetTime, &n.ProviderCountMode, &n.ProviderDrainPercent, &extraJSON, &rulesJSON, &n.UserBillingFactor, &manualDrain,
-		&n.NodeType, &n.WSPath, &n.WSHost, &n.TLSSNI)
+		&n.NodeType, &n.WSPath, &n.WSHost, &n.TLSSNI, &n.SyncPublicKey)
 	if err != nil {
 		return nil, err
 	}
@@ -586,6 +588,11 @@ func (s *Store) UpdateNodeAPIToken(id int64, token string) error {
 
 func (s *Store) UpdateNodeStaticHash(id int64, hash string) error {
 	_, err := s.db.Exec(`UPDATE nodes SET static_hash=? WHERE id=?`, hash, id)
+	return err
+}
+
+func (s *Store) UpdateNodeSyncPublicKey(id int64, key string) error {
+	_, err := s.db.Exec(`UPDATE nodes SET sync_public_key=?,updated_at=? WHERE id=?`, key, time.Now().Unix(), id)
 	return err
 }
 

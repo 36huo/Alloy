@@ -2,7 +2,6 @@
 # Alloy Controller 一键安装脚本（Ubuntu / root）。
 # 安装最新 alloy-controller，启动 systemd 服务，并在首次安装完成后输出：
 #   - 管理员用户名 / 密码
-#   - cluster_secret
 #   - 面板访问地址
 #   - 新节点的 deploy.sh 部署命令示例
 #
@@ -145,26 +144,14 @@ else
   CHECK_HOST="127.0.0.1"
 fi
 
-CLUSTER_SECRET=""
 READY=0
 for _ in $(seq 1 30); do
   if ! systemctl is-active --quiet alloy-controller; then
     sleep 1
     continue
   fi
-  CLUSTER_SECRET="$(python3 - "$DB_PATH" <<'PY' 2>/dev/null || true
-import sqlite3, sys
-try:
-    con = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
-    row = con.execute("select value from settings where key='cluster_secret'").fetchone()
-    if row and row[0]:
-        print(row[0])
-except Exception:
-    pass
-PY
-)"
   CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 "http://${CHECK_HOST}:${PORT}/api/me" 2>/dev/null || true)"
-  if [[ -n "$CLUSTER_SECRET" && "$CODE" == "401" ]]; then
+  if [[ "$CODE" == "401" ]]; then
     READY=1
     break
   fi
@@ -201,7 +188,6 @@ if [[ "$EXISTING" -eq 0 ]]; then
 else
   echo " Admin user    : ${ADMIN_USER} (existing password unchanged)"
 fi
-echo " Cluster secret: ${CLUSTER_SECRET}"
 echo "=================================================="
 echo
 if [[ "$EXISTING" -eq 0 ]]; then
@@ -211,14 +197,13 @@ Alloy Controller installed $(date -u +%Y-%m-%dT%H:%M:%SZ)
 Panel URL: http://${VPS_IP}:${PORT}
 Admin user: ${ADMIN_USER}
 Admin password: ${ADMIN_PASSWORD}
-Cluster secret: ${CLUSTER_SECRET}
 CREDS
   chmod 0600 "$CRED_FILE"
   echo "Credentials saved to: $CRED_FILE (mode 0600)"
   echo
 fi
 echo "Deploy a new node with:"
-echo "  curl -fsSL ${RELEASE_BASE}/deploy.sh | sudo ALLOY_CLUSTER_SECRET='${CLUSTER_SECRET}' bash -s --"
+echo "  curl -fsSL ${RELEASE_BASE}/deploy.sh | sudo bash -s --"
 echo
 echo "Relevant files:"
 echo "  systemd unit : /etc/systemd/system/alloy-controller.service"

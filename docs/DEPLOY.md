@@ -17,7 +17,7 @@
 - “额外 SNI 分流”：每行填写 `域名 后端地址`（如 `extra.example.com 127.0.0.1:8443`），HAProxy 会按 SNI 做 TCP 透传转发到指定后端（后端自己负责 TLS）；不能与 Reality/ShadowTLS 的 SNI 重复。未匹配任何 SNI 规则的连接会被 HAProxy 直接关闭，不再转发回退目标。
 - “Xray 自定义路由规则”：填写 JSON 数组（例如 `[{"type":"field","domain":["domain:example.com"],"outboundTag":"block"}]`），规则会插入在 api 规则之后、内置 block 规则之前，支持 `outboundTag` 为 `direct`/`block`；保存后由 Controller 通过 Agent 自动写入并重启 Xray，无需 SSH 登录节点。
 
-默认部署模式下 Agent 只监听 `127.0.0.1:8848`，外部访问统一经过 HAProxy 443 → 控制域名 SNI → Caddy 8443（HTTPS）。Caddy 默认监听所有网卡的 8443，也方便直接调测。Caddy 自动为 `<公网IP>.nip.io`（或 `--control-domain` 指定的域名）申请 Let's Encrypt 证书，因此节点需要公网 IPv4、该域名能解析到本机，并且 443 可达（80 保持空闲供 HTTP-01 使用）。节点管理 API 使用每节点单独的 `api_token`（Bearer），节点间同步使用 `cluster_secret`。
+默认部署模式下 Agent 只监听 `127.0.0.1:8848`，外部访问统一经过 HAProxy 443 → 控制域名 SNI → Caddy 8443（HTTPS）。Caddy 默认监听所有网卡的 8443，也方便直接调测。Caddy 自动为 `<公网IP>.nip.io`（或 `--control-domain` 指定的域名）申请 Let's Encrypt 证书，因此节点需要公网 IPv4、该域名能解析到本机，并且 443 可达（80 保持空闲供 HTTP-01 使用）。节点管理 API 使用每节点单独的 `api_token`（Bearer），节点间同步使用每个 Agent 独立生成并上报的同步公钥验签。
 
 HAProxy 使用多配置文件，静态控制面与动态数据面完全分离：
 - 安装脚本生成 `/etc/haproxy/conf.d/alloy-control.cfg`（包含 `frontend alloy_in`、control SNI → `alloy_control` 规则以及 `backend alloy_control` → `127.0.0.1:8443`）和 `/etc/haproxy/alloy-control-sni.list`（控制域名），Controller 不会改写这两个文件；
@@ -39,8 +39,7 @@ curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy-contro
 - 下载并安装最新版 `alloy-controller` 到 `/usr/local/bin/alloy-controller`；
 - 创建并启动 `alloy-controller.service`（默认监听 `:8081`，数据库 `/var/lib/alloy/controller.db`）；
 - 首次安装时创建管理员账号并生成随机密码；
-- 读取并输出当前 `cluster_secret`；
-- 把管理员密码和 `cluster_secret` 保存到 `/root/alloy-controller-credentials.txt`（0600）。
+- 把管理员密码保存到 `/root/alloy-controller-credentials.txt`（0600）。
 
 可选参数：`--listen :8081`、`--admin-user admin`、`--admin-password <密码>`、`--poll 10s`、`--controller-url <下载地址>`。
 
@@ -50,11 +49,10 @@ curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy-contro
 
 ### 一句话部署（推荐）
 
-只需要 Controller 的 `cluster_secret`，在新 VPS 上以 root 执行：
+不需要任何预共享密钥，在新 VPS 上以 root 执行：
 
 ```bash
-curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
-  sudo ALLOY_CLUSTER_SECRET=<cluster_secret> bash -s --
+curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | sudo bash -s --
 ```
 
 脚本会：
@@ -66,11 +64,11 @@ curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
 - 在节点本地生成该 VPS 独立的 `api_token`，写入 `/etc/alloy/agent.json`，启动 Agent；
 - 等待 HTTPS 控制入口就绪（证书签发成功）后，打印 `API URL`（`https://<ip>.nip.io`）和 `api_token`。
 
-之后在 Controller 面板“节点”里添加这台 VPS：填公网地址、端口、Reality/ShadowTLS SNI、API 地址（填脚本打印的 `https://<ip>.nip.io`）以及脚本打印的 `api_token`。Controller 用 `Authorization: Bearer <api_token>` 连接节点，首次连接时带上分配的 `node_id` 和 Controller Ed25519 公钥；节点验证 token 后绑定 `node_id`、固定 Controller 公钥，后续配置由 Controller 私钥签名、节点公钥验签。`cluster_secret` 不再用于节点管理 API，仅用于节点间账本同步。
+之后在 Controller 面板“节点”里添加这台 VPS：填公网地址、端口、Reality/ShadowTLS SNI、API 地址（填脚本打印的 `https://<ip>.nip.io`）以及脚本打印的 `api_token`。Controller 用 `Authorization: Bearer <api_token>` 连接节点，首次连接时带上分配的 `node_id` 和 Controller Ed25519 公钥；节点验证 token 后绑定 `node_id`、固定 Controller 公钥，后续配置由 Controller 私钥签名、节点公钥验签。节点首次启动会生成本地同步密钥对并随健康上报公钥，Controller 将公钥写入签名配置分发；节点间 `/v1/sync` 使用各自的 Ed25519 私钥签名，接收方按配置中的公钥验签，不再使用共享 `cluster_secret`。
 
 重复执行该命令时，如果检测到 `alloy-agent` 服务已经在运行，会跳过 haproxy / Xray / shadow-tls / Caddy 的安装；如果节点已是新版 HAProxy 分文件布局，也不会刷新 HAProxy/Caddy 配置，只下载并重启新版 `alloy-agent` 客户端（保留原 `agent.json` 与 `api_token`）。旧布局节点首次运行会自动补一次 HAProxy/Caddy 布局迁移。
 
-可选参数：`--control-domain <域名>`、`--public-ip <IPv4>`、`--acme-email <邮箱>`、`--listen ADDR`、`--no-tls`（禁用 Caddy/HTTPS，回退 HTTP 直连 `0.0.0.0:8848`，用于局域网测试）、`--skip-base`、`--reinstall-base`（即使 Agent 已在运行也重新安装/刷新基础组件和 HAProxy/Caddy 配置）、`--force`（重新生成 agent.json 与 api_token，重装时使用新的 `cluster_secret`）。
+可选参数：`--control-domain <域名>`、`--public-ip <IPv4>`、`--acme-email <邮箱>`、`--listen ADDR`、`--no-tls`（禁用 Caddy/HTTPS，回退 HTTP 直连 `0.0.0.0:8848`，用于局域网测试）、`--skip-base`、`--reinstall-base`（即使 Agent 已在运行也重新安装/刷新基础组件和 HAProxy/Caddy 配置）、`--force`（重新生成 agent.json 与 api_token）。
 
 注意：节点需要公网 IPv4 且 443 可达；`--no-tls` 模式不需要公网证书，但 API 为明文 HTTP。
 
@@ -101,7 +99,7 @@ cp deploy/systemd/alloy-agent.service /etc/systemd/system/
 - **节点管理 API 地址**，如 `http://<节点IP>:8848`（Leader 和其他节点通过它访问该节点）；
 - 供应商流量配额、重置日/时间、统计口径（进出/仅出/仅入）和 drain 阈值。
 
-保存后点“配置”下载静态文件和完整 `agent.json`（含 `node_id`、`api_token`、`cluster_secret`），写入 `/etc/alloy/agent.json`（`chmod 600`），然后启动：
+保存后点“配置”下载静态文件和完整 `agent.json`（含 `node_id`、`api_token`；不再需要 `cluster_secret`），写入 `/etc/alloy/agent.json`（`chmod 600`），然后启动：
 
 ```bash
 systemctl daemon-reload
@@ -150,7 +148,7 @@ systemctl enable --now xray shadowtls haproxy alloy-agent
 
 ```bash
 curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy-agent-lite.sh | \
-  sudo ALLOY_CLUSTER_SECRET=<cluster_secret> bash -s -- --vless-inbound-tag vless-ws
+  sudo bash -s -- --vless-inbound-tag vless-ws
 ```
 
 - 用 nginx 把 HTTPS 路径反代到 Agent 的监听端口，例如：
@@ -183,7 +181,7 @@ location /agent/ {
 
 - 配额为最终一致近似值，网络分区期间不同节点可能各自放行导致短暂花超。
 - 同步依赖节点之间网络可达；节点可在 `/v1/sync` 列表中通过配置自动获知同伴。
-- `cluster_secret` 在节点间共享，仅用于节点间 `/v1/sync` 同步认证（不参与配置签名，也不能用于 Controller→节点管理 API）；Controller 的 Ed25519 私钥只保存在 Controller 本地，需要做好备份。
+- 节点间 `/v1/sync` 使用 per-node Ed25519 同步密钥签名，接收方只信任当前签名配置中的启用节点公钥；Controller 的 Ed25519 私钥只保存在 Controller 本地，需要做好备份。
 - 运行时移除 Xray 用户时，已建立连接是否立即断开取决于 Xray 版本；节点 drain 同样不会强制切断已有连接。
 - ShadowTLS 仅承载 TCP，UDP 走内层 SS 的 UDP-over-TCP。
 - 实测 Xray 26.11.9 会对 Shadowsocks 输出 deprecated 警告（SS2022 + ShadowTLS 功能正常），升级时需关注。

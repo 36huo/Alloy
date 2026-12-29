@@ -5,7 +5,7 @@
 #
 # 示例：
 #   curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy-agent-lite.sh | \
-#     sudo ALLOY_CLUSTER_SECRET=<cluster_secret> bash -s -- --vless-inbound-tag vless-ws
+#     sudo bash -s -- --vless-inbound-tag vless-ws
 set -euo pipefail
 
 RELEASE_BASE="${ALLOY_RELEASE_BASE:-https://github.com/36huo/Alloy/releases/latest/download}"
@@ -27,7 +27,7 @@ usage() {
 Alloy Agent Lite installer (Xray-only, no HAProxy/Caddy/ShadowTLS management)
 
 Options / environment:
-  --cluster-secret SECRET     Cluster secret (or ALLOY_CLUSTER_SECRET), required
+  --cluster-secret SECRET     Deprecated / ignored (no longer needed)
   --vless-inbound-tag TAG     Xray VLESS inbound tag (default: vless-ws)
   --xray-api ADDR             Local Xray API address (default: 127.0.0.1:10085)
   --listen ADDR               Agent API listen address (default: 127.0.0.1:8848)
@@ -55,7 +55,6 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ "$(id -u)" -eq 0 ]] || die "please run as root (sudo)"
-[[ -n "$CLUSTER_SECRET" ]] || die "cluster_secret required (--cluster-secret or ALLOY_CLUSTER_SECRET)"
 [[ -n "$VLESS_INBOUND_TAG" ]] || die "vless_inbound_tag is required"
 
 export DEBIAN_FRONTEND=noninteractive
@@ -113,11 +112,10 @@ import secrets
 print(secrets.token_urlsafe(32))
 PY
 )"
-  python3 - "$CFG_PATH" "$CLUSTER_SECRET" "$API_TOKEN" "$LISTEN" "$STATE_DIR" "$XRAY_API" "$VLESS_INBOUND_TAG" <<'PY'
+  python3 - "$CFG_PATH" "$API_TOKEN" "$LISTEN" "$STATE_DIR" "$XRAY_API" "$VLESS_INBOUND_TAG" <<'PY'
 import json, sys
-path, secret, token, listen, state_dir, xray_api, tag = sys.argv[1:8]
+path, token, listen, state_dir, xray_api, tag = sys.argv[1:7]
 cfg = {
-    "cluster_secret": secret,
     "api_token": token,
     "listen": listen,
     "state_dir": state_dir,

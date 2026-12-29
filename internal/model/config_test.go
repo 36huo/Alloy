@@ -144,3 +144,39 @@ func TestStaticAndConfigSignaturesDomainSeparated(t *testing.T) {
 		t.Fatalf("legacy cached config rejected: %v", err)
 	}
 }
+
+func TestSignVerifySyncRequest(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"node_id":2,"ledger":[]}`)
+	sig, err := SignSyncRequest(priv, 2, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifySyncRequest(pub, 2, body, sig); err != nil {
+		t.Fatalf("valid sync signature rejected: %v", err)
+	}
+	if err := VerifySyncRequest(pub, 3, body, sig); err == nil {
+		t.Fatal("sync signature bound to node id should reject another id")
+	}
+	if err := VerifySyncRequest(pub, 2, []byte(`{"node_id":2,"ledger":[1]}`), sig); err == nil {
+		t.Fatal("tampered sync body should fail")
+	}
+	if err := VerifySyncRequest(pub, 2, body, ""); err == nil {
+		t.Fatal("missing sync signature should fail")
+	}
+	otherPub, _, _ := ed25519.GenerateKey(nil)
+	if err := VerifySyncRequest(otherPub, 2, body, sig); err == nil {
+		t.Fatal("wrong sync public key should fail")
+	}
+	// Static signature content must not be usable as a sync signature.
+	req := StaticRequest{Version: 1, Hash: "h", Files: []StaticFile{{Path: "/a", Content: "x", Mode: "0644"}}}
+	if err := SignStatic(priv, &req); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifySyncRequest(pub, 1, body, req.Signature); err == nil {
+		t.Fatal("static signature must not verify as sync signature")
+	}
+}

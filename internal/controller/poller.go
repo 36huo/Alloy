@@ -197,6 +197,16 @@ func (s *Server) pollNode(ctx context.Context, node *model.Node, sc model.Signed
 	appliedVer := h.ConfigVersion
 	staticHash := h.StaticHash
 	msg := h.Message
+	if key := strings.TrimSpace(h.SyncPublicKey); key != "" && key != node.SyncPublicKey {
+		if _, err := model.DecodePublicKey(key); err == nil {
+			if err := s.store.UpdateNodeSyncPublicKey(node.ID, key); err == nil {
+				node.SyncPublicKey = key
+				s.bumpConfigVersion()
+			}
+		} else {
+			s.logThrottled("sync-key-"+itoa(node.ID), 60*time.Second, "controller: node %d reported invalid sync public key: %v", node.ID, err)
+		}
+	}
 
 	// static config is optional: only nodes with manage_static participate.
 	if h.ManageStatic && legacyStaticAgent(h.Version) {

@@ -34,7 +34,7 @@ make build
 
 # 浏览器打开 http://127.0.0.1:8080，登录后添加节点：
 #   - 公网地址随意填，管理 API 地址填 http://127.0.0.1:8848
-# 创建后点“配置”可以拿到包含 node_id / api_token / cluster_secret 的 agent.json。
+# 创建后点“配置”可以拿到包含 node_id / api_token 的 agent.json。
 
 # 终端 2：启动 mock Agent（模拟 Xray 和流量）
 ./bin/alloy-agent --config /tmp/agent.json --listen 127.0.0.1:8848 --state-dir ./data/agent \
@@ -82,22 +82,20 @@ curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy-contro
 
 - 面板访问地址（默认端口 8081）
 - 管理员用户名和随机密码
-- 当前集群的 `cluster_secret`
 
 首次安装的凭据同时保存到 `/root/alloy-controller-credentials.txt`（0600）。如需 HTTPS，可自行在前面加 Caddy/nginx 反向代理。
 
 ## 新 VPS 一句话部署
 
-只需要 `cluster_secret`，在新 VPS（Ubuntu、root）执行：
+不需要任何预共享密钥，在新 VPS（Ubuntu、root）执行：
 
 ```bash
-curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
-  sudo ALLOY_CLUSTER_SECRET=<cluster_secret> bash -s --
+curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | sudo bash -s --
 ```
 
 脚本会安装 haproxy / Xray / shadow-tls / Caddy / alloy-agent，自动检测公网 IPv4 并以 `<ip>.nip.io` 作为控制域名：Caddy 监听 8443 并在该域名上签发 Let's Encrypt 证书，HAProxy 在 443 按控制域名 SNI 透传到 Caddy 的 8443，Agent 只监听 `127.0.0.1:8848`。安装完成后脚本会打印完整的 `API URL`（`https://<ip>.nip.io`）和该 VPS 专属的 `api_token`，写入 `/etc/alloy/agent.json` 后启动 Agent 等待 Controller 连接。
 
-之后在 Controller 面板“节点”中添加这台 VPS：填公网地址、Reality/ShadowTLS SNI、API URL（直接填脚本打印的 `https://<ip>.nip.io`）以及脚本打印的 `api_token`。Controller 用该 token 连接节点、分配 `node_id`、下发 Controller 公钥（Ed25519），后续配置全部由私钥签名、节点公钥验签；`cluster_secret` 仅用于节点间账本同步。安装脚本把静态 `frontend alloy_in`、控制域名列表和 `backend alloy_control` 写入 `/etc/haproxy/conf.d/alloy-control.cfg` 与 `/etc/haproxy/alloy-control-sni.list`；Controller 只生成动态后端 `/etc/haproxy/haproxy.cfg` 和 SNI 路由表 `/etc/haproxy/alloy-routes.map`，不会覆盖静态前端和控制后端。
+之后在 Controller 面板“节点”中添加这台 VPS：填公网地址、Reality/ShadowTLS SNI、API URL（直接填脚本打印的 `https://<ip>.nip.io`）以及脚本打印的 `api_token`。Controller 用该 token 连接节点、分配 `node_id`、下发 Controller 公钥（Ed25519），后续配置全部由私钥签名、节点公钥验签；节点间账本同步使用每个 Agent 本地生成的独立同步密钥和公钥签名，不再需要共享 `cluster_secret`。安装脚本把静态 `frontend alloy_in`、控制域名列表和 `backend alloy_control` 写入 `/etc/haproxy/conf.d/alloy-control.cfg` 与 `/etc/haproxy/alloy-control-sni.list`；Controller 只生成动态后端 `/etc/haproxy/haproxy.cfg` 和 SNI 路由表 `/etc/haproxy/alloy-routes.map`，不会覆盖静态前端和控制后端。
 
 局域网 / 无公网 443 入口的测试节点可加 `--no-tls`，回退为 HTTP 直连 `0.0.0.0:8848`。需要自定义控制域名可用 `--control-domain node1.example.com`。
 
@@ -105,7 +103,7 @@ curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
 
 ```bash
 curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy-agent-lite.sh | \
-  sudo ALLOY_CLUSTER_SECRET=<cluster_secret> bash -s -- --vless-inbound-tag vless-ws
+  sudo bash -s -- --vless-inbound-tag vless-ws
 ```
 
 然后在 Controller 添加节点时选择 `Lite / VLESS+WS`，填写 TLS SNI、WebSocket path/Host 和脚本输出的 API Token。

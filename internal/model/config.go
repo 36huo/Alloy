@@ -13,6 +13,7 @@ const (
 
 	configSignDomain = "alloy-config-v1\n"
 	staticSignDomain = "alloy-static-v1\n"
+	syncSignDomain   = "alloy-sync-v1\n"
 )
 
 func domainSignedBytes(domain string, payload []byte) []byte {
@@ -140,6 +141,42 @@ func VerifyStatic(pub ed25519.PublicKey, req StaticRequest) error {
 	}
 	if !ed25519.Verify(pub, domainSignedBytes(staticSignDomain, b), sig) {
 		return fmt.Errorf("static signature mismatch")
+	}
+	return nil
+}
+
+// SignSyncRequest signs a peer ledger sync request body with the sender's
+// per-node Ed25519 key. The signature covers the domain, sender node ID and
+// exact request body bytes.
+func SignSyncRequest(priv ed25519.PrivateKey, nodeID int64, body []byte) (string, error) {
+	if len(priv) != ed25519.PrivateKeySize {
+		return "", fmt.Errorf("invalid sync signing key")
+	}
+	if nodeID <= 0 {
+		return "", fmt.Errorf("invalid sync node id")
+	}
+	prefix := fmt.Sprintf("%s%d\n", syncSignDomain, nodeID)
+	signed := domainSignedBytes(prefix, body)
+	return base64.StdEncoding.EncodeToString(ed25519.Sign(priv, signed)), nil
+}
+
+// VerifySyncRequest verifies a peer ledger sync request signature with the
+// sender node's public key from the current signed config.
+func VerifySyncRequest(pub ed25519.PublicKey, nodeID int64, body []byte, sigB64 string) error {
+	if len(pub) != ed25519.PublicKeySize {
+		return fmt.Errorf("invalid sync public key")
+	}
+	if nodeID <= 0 || sigB64 == "" {
+		return fmt.Errorf("missing sync signature")
+	}
+	sig, err := base64.StdEncoding.DecodeString(sigB64)
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return fmt.Errorf("invalid sync signature encoding")
+	}
+	prefix := fmt.Sprintf("%s%d\n", syncSignDomain, nodeID)
+	signed := domainSignedBytes(prefix, body)
+	if !ed25519.Verify(pub, signed, sig) {
+		return fmt.Errorf("sync signature mismatch")
 	}
 	return nil
 }

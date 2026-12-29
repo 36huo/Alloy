@@ -78,28 +78,11 @@ func doJSON(t *testing.T, method, url, token, clusterSecret string, in any, out 
 }
 
 func TestPeerConfigAndLedgerSync(t *testing.T) {
-	secret := "test-cluster-secret-123"
 	p1, p2 := freePort(t), freePort(t)
 	addr1 := "127.0.0.1:" + itoa(p1)
 	addr2 := "127.0.0.1:" + itoa(p2)
 	key := base64.StdEncoding.EncodeToString(make([]byte, 16))
-	payload := model.ConfigPayload{
-		Version:  1,
-		Settings: model.ConfigSettings{DefaultResetDay: 1, Timezone: "UTC"},
-		Users: []model.ConfigUser{{
-			ID: 1, Username: "alice", UUID: "11111111-2222-4333-8444-555555555555",
-			SSKey: key, Enabled: true, QuotaBytes: 0,
-		}},
-		Nodes: []model.ConfigNode{
-			{ID: 1, Name: "n1", APIURL: "http://" + addr1},
-			{ID: 2, Name: "n2", APIURL: "http://" + addr2},
-		},
-	}
 	ctrlPub, ctrlPriv, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sc, err := model.SignConfig(ctrlPriv, payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +92,6 @@ func TestPeerConfigAndLedgerSync(t *testing.T) {
 		cfg := agent.DefaultConfig()
 		cfg.NodeID = id
 		cfg.APIToken = token
-		cfg.ClusterSecret = secret
 		cfg.ControllerPublicKey = model.EncodePublicKey(ctrlPub)
 		cfg.Listen = listen
 		cfg.StateDir = t.TempDir()
@@ -136,6 +118,28 @@ func TestPeerConfigAndLedgerSync(t *testing.T) {
 		return doJSON(t, "GET", "http://"+addr1+"/v1/health", "tok1", "", nil, &h) == 200 &&
 			doJSON(t, "GET", "http://"+addr2+"/v1/health", "tok2", "", nil, &h) == 200
 	})
+	var ha, hb model.Health
+	if doJSON(t, "GET", "http://"+addr1+"/v1/health", "tok1", "", nil, &ha) != 200 ||
+		doJSON(t, "GET", "http://"+addr2+"/v1/health", "tok2", "", nil, &hb) != 200 ||
+		ha.SyncPublicKey == "" || hb.SyncPublicKey == "" {
+		t.Fatalf("agents should report sync public keys: %+v %+v", ha, hb)
+	}
+	payload := model.ConfigPayload{
+		Version:  1,
+		Settings: model.ConfigSettings{DefaultResetDay: 1, Timezone: "UTC"},
+		Users: []model.ConfigUser{{
+			ID: 1, Username: "alice", UUID: "11111111-2222-4333-8444-555555555555",
+			SSKey: key, Enabled: true, QuotaBytes: 0,
+		}},
+		Nodes: []model.ConfigNode{
+			{ID: 1, Name: "n1", APIURL: "http://" + addr1, SyncPublicKey: ha.SyncPublicKey},
+			{ID: 2, Name: "n2", APIURL: "http://" + addr2, SyncPublicKey: hb.SyncPublicKey},
+		},
+	}
+	sc, err := model.SignConfig(ctrlPriv, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Reject a config with a bad signature.
 	bad := sc
@@ -225,8 +229,8 @@ func TestPeerConfigAndLedgerSync(t *testing.T) {
 	})
 
 	// Unauthorized sync must fail.
-	if code := doJSON(t, "POST", "http://"+addr1+"/v1/sync", "", "", model.SyncRequest{NodeID: 2}, nil); code != 401 {
-		t.Fatalf("sync without secret: got %d", code)
+	if code := doJSON(t, "POST", "http://"+addr1+"/v1/sync", "", "", model.SyncRequest{NodeID: 2}, nil); code != 403 {
+		t.Fatalf("sync without signature: got %d", code)
 	}
 }
 

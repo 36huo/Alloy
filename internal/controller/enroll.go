@@ -6,11 +6,9 @@ import (
 )
 
 func (s *Server) agentConfigForNode(node *model.Node) map[string]any {
-	secret, _ := s.store.ClusterSecret()
 	return map[string]any{
 		"node_id":             node.ID,
 		"api_token":           node.APIToken,
-		"cluster_secret":      secret,
 		"listen":              "0.0.0.0:8848",
 		"state_dir":           "/var/lib/alloy",
 		"xray_api":            "127.0.0.1:10085",

@@ -290,7 +290,7 @@ func (s *Server) buildSignedConfig() (model.SignedConfig, *model.ConfigPayload, 
 	}
 	for _, n := range nodes {
 		payload.Nodes = append(payload.Nodes, model.ConfigNode{
-			ID: n.ID, Name: n.Name, APIURL: n.APIURL, Policy: n.Policy(),
+			ID: n.ID, Name: n.Name, APIURL: n.APIURL, SyncPublicKey: n.SyncPublicKey, Policy: n.Policy(),
 		})
 	}
 	sc, err := model.SignConfig(s.signingPriv, payload)

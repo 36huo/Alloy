@@ -192,9 +192,6 @@ func LoadConfigWithDefaults(path string, cfg Config) (Config, error) {
 }
 
 func (c *Config) Validate() error {
-	if c.ClusterSecret == "" {
-		return fmt.Errorf("cluster_secret is required")
-	}
 	if c.APIToken == "" {
 		return fmt.Errorf("api_token is required")
 	}

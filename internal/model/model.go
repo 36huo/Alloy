@@ -49,6 +49,7 @@ type Node struct {
 	StaticHash           string           `json:"static_hash"`
 	APIURL               string           `json:"api_url"`
 	APIToken             string           `json:"-"`
+	SyncPublicKey        string           `json:"sync_public_key,omitempty"`
 	ProviderQuotaBytes   int64            `json:"provider_quota_bytes"`
 	ProviderResetDay     int              `json:"provider_reset_day"`
 	ProviderResetTime    string           `json:"provider_reset_time"`
@@ -257,10 +258,11 @@ type ConfigUser struct {
 }
 
 type ConfigNode struct {
-	ID     int64      `json:"id"`
-	Name   string     `json:"name"`
-	APIURL string     `json:"api_url"`
-	Policy NodePolicy `json:"policy"`
+	ID            int64      `json:"id"`
+	Name          string     `json:"name"`
+	APIURL        string     `json:"api_url"`
+	SyncPublicKey string     `json:"sync_public_key,omitempty"`
+	Policy        NodePolicy `json:"policy"`
 }
 
 type ConfigPayload struct {
@@ -339,6 +341,7 @@ type Health struct {
 	NICRxTotal           uint64           `json:"nic_rx_total"`
 	NICTxTotal           uint64           `json:"nic_tx_total"`
 	StaticHash           string           `json:"static_hash"`
+	SyncPublicKey        string           `json:"sync_public_key,omitempty"`
 	ManageStatic         bool             `json:"manage_static"`
 	Epoch                string           `json:"epoch"`
 	Drained              bool             `json:"drained"`

@@ -146,6 +146,20 @@ func normalizeSNIRoutes(in []model.SNIRoute) []model.SNIRoute {
 	return out
 }
 
+func (s *Server) nodeNameTaken(name string, excludeID int64) (bool, error) {
+	nodes, err := s.store.ListNodes()
+	if err != nil {
+		return false, err
+	}
+	name = strings.TrimSpace(name)
+	for _, n := range nodes {
+		if n.ID != excludeID && strings.EqualFold(strings.TrimSpace(n.Name), name) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *Server) nodeByID(r *http.Request) (*model.Node, error) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -175,6 +189,13 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 	req.NodeType = nodeType
 	isLite := nodeType == model.NodeTypeVlessWS
 	req.Name = strings.TrimSpace(req.Name)
+	if taken, err := s.nodeNameTaken(req.Name, 0); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	} else if taken {
+		writeErr(w, http.StatusBadRequest, "节点名称已存在；如需复用名称请先删除原节点")
+		return
+	}
 	req.PublicHost = strings.TrimSpace(req.PublicHost)
 	req.RealitySNI = strings.TrimSpace(req.RealitySNI)
 	req.ShadowTLSSNI = strings.TrimSpace(req.ShadowTLSSNI)
@@ -320,6 +341,13 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	req.NodeType = nodeType
 	isLite := nodeType == model.NodeTypeVlessWS
 	req.Name = strings.TrimSpace(req.Name)
+	if taken, err := s.nodeNameTaken(req.Name, n.ID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	} else if taken {
+		writeErr(w, http.StatusBadRequest, "节点名称已存在；如需复用名称请先删除原节点")
+		return
+	}
 	req.PublicHost = strings.TrimSpace(req.PublicHost)
 	req.RealitySNI = strings.TrimSpace(req.RealitySNI)
 	req.ShadowTLSSNI = strings.TrimSpace(req.ShadowTLSSNI)
@@ -507,7 +535,6 @@ func (s *Server) handleNodeBundle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if node.IsVLESSWS() {
-		secret, _ := s.store.ClusterSecret()
 		writeJSON(w, http.StatusOK, map[string]any{
 			"node_type":   model.NodeTypeVlessWS,
 			"static_hash": "",
@@ -515,7 +542,6 @@ func (s *Server) handleNodeBundle(w http.ResponseWriter, r *http.Request) {
 			"agent_config": map[string]any{
 				"node_id":            node.ID,
 				"api_token":          node.APIToken,
-				"cluster_secret":     secret,
 				"listen":             "127.0.0.1:8848",
 				"state_dir":          "/var/lib/alloy-lite",
 				"xray_api":           "127.0.0.1:10085",
@@ -537,7 +563,6 @@ func (s *Server) handleNodeBundle(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	secret, _ := s.store.ClusterSecret()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"node_id":     node.ID,
 		"static_hash": hash,
@@ -545,7 +570,6 @@ func (s *Server) handleNodeBundle(w http.ResponseWriter, r *http.Request) {
 		"agent_config": map[string]any{
 			"node_id":             node.ID,
 			"api_token":           node.APIToken,
-			"cluster_secret":      secret,
 			"listen":              "0.0.0.0:8848",
 			"state_dir":           "/var/lib/alloy",
 			"xray_api":            "127.0.0.1:10085",

@@ -212,6 +212,17 @@ func TestEndToEndDistributed(t *testing.T) {
 		return len(r) == 2 && len(s) == 2
 	})
 
+	// Controller records the agent's per-node sync public key from health.
+	waitFor(t, 3*time.Second, "controller records sync public key", func() bool {
+		var nv struct {
+			SyncPublicKey string `json:"sync_public_key"`
+		}
+		if api.do("GET", "/api/nodes/"+itoa(nodeResp.Node.ID), nil, &nv) != 200 {
+			return false
+		}
+		return nv.SyncPublicKey != ""
+	})
+
 	// Usage should reach the controller through GET /v1/usage.
 	waitFor(t, 5*time.Second, "usage pulled by controller", func() bool {
 		var views []model.UserView
@@ -910,6 +921,18 @@ rules:
 	}
 
 	// Create/update/delete a VLESS+WS lite node through the admin API.
+	liteAgent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && r.URL.Path == "/v1/config" {
+			var sc struct {
+				Version int64 `json:"version"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&sc)
+			_ = json.NewEncoder(w).Encode(map[string]any{"applied_version": sc.Version, "updated": true})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer liteAgent.Close()
 	var liteResp struct {
 		Node  model.Node `json:"node"`
 		Token string     `json:"token"`
@@ -922,7 +945,7 @@ rules:
 		"tls_sni":     "ws.example.com",
 		"ws_path":     "/ws",
 		"ws_host":     "cdn.example.com",
-		"api_url":     "https://ws.example.com/agent",
+		"api_url":     liteAgent.URL,
 		"api_token":   "ws-node-token-123456",
 	}, &liteResp); code != 200 || liteResp.Node.ID == 0 || liteResp.Node.NodeType != "vless_ws" ||
 		liteResp.Node.WSPath != "/ws" || liteResp.Node.TLSSNI != "ws.example.com" || liteResp.Node.StaticHash != "" {
@@ -941,13 +964,34 @@ rules:
 		"tls_sni":     "ws.example.com",
 		"ws_path":     "/ws2",
 		"ws_host":     "cdn.example.com",
-		"api_url":     "https://ws.example.com/agent",
+		"api_url":     liteAgent.URL,
 		"enabled":     true,
 	}, &liteResp); code != 200 || liteResp.Node.WSPath != "/ws2" {
 		t.Fatalf("update lite node: code=%d resp=%+v", code, liteResp)
 	}
+	// Duplicate node name is rejected while the original exists.
+	if code := api.do("POST", "/api/nodes", map[string]any{
+		"node_type": "vless_ws", "name": "ws-1", "public_host": "ws2.example.com", "public_port": 443,
+		"tls_sni": "ws2.example.com", "ws_path": "/ws", "api_url": "https://ws2.example.com/agent",
+	}, nil); code != 400 {
+		t.Fatalf("duplicate node name should be rejected, got %d", code)
+	}
 	if code := api.do("DELETE", "/api/nodes/"+itoa(liteResp.Node.ID), nil, nil); code != 200 {
 		t.Fatalf("delete lite node: %d", code)
+	}
+	// After deletion the name can be reused.
+	var recreated struct {
+		Node  model.Node `json:"node"`
+		Token string     `json:"token"`
+	}
+	if code := api.do("POST", "/api/nodes", map[string]any{
+		"node_type": "vless_ws", "name": "ws-1", "public_host": "ws.example.com", "public_port": 443,
+		"tls_sni": "ws.example.com", "ws_path": "/ws", "api_url": liteAgent.URL,
+	}, &recreated); code != 200 || recreated.Node.Name != "ws-1" {
+		t.Fatalf("reuse deleted node name: code=%d resp=%+v", code, recreated)
+	}
+	if code := api.do("DELETE", "/api/nodes/"+itoa(recreated.Node.ID), nil, nil); code != 200 {
+		t.Fatalf("delete recreated lite node: %d", code)
 	}
 
 	// Node lifecycle isolation: disabling removes all users, re-enabling

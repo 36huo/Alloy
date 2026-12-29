@@ -30,6 +30,7 @@ type persistedState struct {
 	Draining            bool                       `json:"draining,omitempty"`
 	StaticHash          string                     `json:"static_hash,omitempty"`
 	StaticVersion       int64                      `json:"static_version,omitempty"`
+	SyncKeySeed         string                     `json:"sync_key_seed,omitempty"`
 	AppliedUsers        map[string]string          `json:"applied_users,omitempty"`
 }
 

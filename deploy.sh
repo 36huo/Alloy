@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Alloy 新 VPS 一句话部署脚本（Ubuntu / root）。
-# 只需要提供 cluster_secret：
+# 不需要任何预共享密钥：
 #   - 自动安装 haproxy / Xray / shadow-tls / Caddy / alloy-agent；
 #   - 自动检测公网 IPv4，使用 <ip>.nip.io 作为管理域名；
 #   - Caddy 在 8443 终止 TLS，HAProxy 按控制域名 SNI 转发到 Caddy；
@@ -13,8 +13,7 @@
 # --reinstall-base 强制刷新基础组件与 HAProxy/Caddy 配置）。
 #
 # 示例：
-#   curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | \
-#     sudo ALLOY_CLUSTER_SECRET=<cluster_secret> bash -s --
+#   curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy.sh | sudo bash -s --
 #
 # 局域网 / 无公网入口测试节点可加 --no-tls，回退为 HTTP 直连 0.0.0.0:8848。
 set -euo pipefail
@@ -40,7 +39,7 @@ usage() {
 Alloy node deploy (wait mode)
 
 Options / environment:
-  --cluster-secret SECRET   Cluster secret (or ALLOY_CLUSTER_SECRET), required
+  --cluster-secret SECRET   Deprecated / ignored (no longer needed for node deployment)
   --control-domain DOMAIN   Control-plane TLS domain (or ALLOY_CONTROL_DOMAIN);
                             default: <public-ip>.nip.io
   --public-ip IP            Public IPv4 override for <public-ip>.nip.io
@@ -57,8 +56,7 @@ Options / environment:
   -h, --help                Show this help
 
 Examples:
-  ALLOY_CLUSTER_SECRET=xxxx sudo -E bash deploy.sh
-  sudo bash deploy.sh --cluster-secret xxxx
+  curl -fsSL .../deploy.sh | sudo bash -s --
   sudo bash deploy.sh --cluster-secret xxxx --no-tls   # LAN/test node
 USAGE
 }
@@ -224,7 +222,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ "$(id -u)" -eq 0 ]] || die "please run as root (sudo)"
-[[ -n "$CLUSTER_SECRET" ]] || die "cluster_secret required (--cluster-secret or ALLOY_CLUSTER_SECRET)"
+
 
 export DEBIAN_FRONTEND=noninteractive
 TMPDIR="$(mktemp -d)"
@@ -394,12 +392,11 @@ import secrets
 print(secrets.token_urlsafe(32))
 PY
 )"
-  python3 - "/etc/alloy/agent.json" "$CLUSTER_SECRET" "$API_TOKEN" "$LISTEN" <<'PY'
+  python3 - "/etc/alloy/agent.json" "$API_TOKEN" "$LISTEN" <<'PY'
 import json, sys
 cfg = {
-    "cluster_secret": sys.argv[2],
-    "api_token": sys.argv[3],
-    "listen": sys.argv[4] or "0.0.0.0:8848",
+    "api_token": sys.argv[2],
+    "listen": sys.argv[3] or "0.0.0.0:8848",
     "state_dir": "/var/lib/alloy",
     "xray_api": "127.0.0.1:10085",
     "reconcile_interval": "5s",

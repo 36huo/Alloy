@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -34,9 +35,10 @@ var emailRe = regexp.MustCompile(`^u([0-9]+)@(reality|ss)$`)
 var procNetDevPath = "/proc/net/dev"
 
 type Agent struct {
-	cfg     Config
-	backend xrayapi.Backend
-	httpc   *http.Client
+	cfg      Config
+	backend  xrayapi.Backend
+	httpc    *http.Client
+	syncPriv ed25519.PrivateKey
 
 	mu            sync.Mutex
 	st            *persistedState
@@ -86,6 +88,14 @@ func NewWithBackend(cfg Config, backend xrayapi.Backend) (*Agent, error) {
 		_, _ = rand.Read(b)
 		st.Epoch = hex.EncodeToString(b)
 	}
+	syncSeed, err := base64.StdEncoding.DecodeString(st.SyncKeySeed)
+	if err != nil || len(syncSeed) != ed25519.SeedSize {
+		syncSeed = make([]byte, ed25519.SeedSize)
+		if _, rerr := rand.Read(syncSeed); rerr != nil {
+			return nil, rerr
+		}
+		st.SyncKeySeed = base64.StdEncoding.EncodeToString(syncSeed)
+	}
 	l := ledger.New()
 	l.Load(st.Ledger)
 	// Keep roughly three months of ledger entries.
@@ -96,6 +106,7 @@ func NewWithBackend(cfg Config, backend xrayapi.Backend) (*Agent, error) {
 		cfg:         cfg,
 		backend:     backend,
 		httpc:       &http.Client{Timeout: 6 * time.Second},
+		syncPriv:    ed25519.NewKeyFromSeed(syncSeed),
 		st:          st,
 		hostname:    host,
 		ledger:      l,
@@ -131,6 +142,10 @@ func NewWithBackend(cfg Config, backend xrayapi.Backend) (*Agent, error) {
 		}
 	}
 	return a, nil
+}
+
+func (a *Agent) SyncPublicKeyB64() string {
+	return model.EncodePublicKey(a.syncPriv.Public().(ed25519.PublicKey))
 }
 
 func (a *Agent) Close() error {
@@ -258,7 +273,7 @@ func (a *Agent) routes() http.Handler {
 	mux.HandleFunc("PUT /v1/config", a.authNode(a.handlePutConfig))
 	mux.HandleFunc("PUT /v1/static", a.authNode(a.handlePutStatic))
 	mux.HandleFunc("GET /v1/usage", a.authNode(a.handleUsage))
-	mux.HandleFunc("POST /v1/sync", a.authCluster(a.handleSync))
+	mux.HandleFunc("POST /v1/sync", a.handleSync)
 	return mux
 }
 
@@ -341,17 +356,6 @@ func (a *Agent) getControllerPublicKey() ed25519.PublicKey {
 	return a.controllerPub
 }
 
-func (a *Agent) authCluster(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		secret := r.Header.Get("X-Alloy-Cluster-Secret")
-		if secret == "" || subtle.ConstantTimeCompare([]byte(secret), []byte(a.cfg.ClusterSecret)) != 1 {
-			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
-			return
-		}
-		next(w, r)
-	}
-}
-
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
@@ -367,16 +371,21 @@ func readJSONBody(r *http.Request, v any) error {
 	return nil
 }
 
-func configNodePolicy(cfg *model.ConfigPayload, nodeID int64) (model.NodePolicy, bool) {
+func configNodeByID(cfg *model.ConfigPayload, nodeID int64) (model.ConfigNode, bool) {
 	if cfg == nil {
-		return model.NodePolicy{}, false
+		return model.ConfigNode{}, false
 	}
 	for _, n := range cfg.Nodes {
 		if n.ID == nodeID {
-			return n.Policy, true
+			return n, true
 		}
 	}
-	return model.NodePolicy{}, false
+	return model.ConfigNode{}, false
+}
+
+func configNodePolicy(cfg *model.ConfigPayload, nodeID int64) (model.NodePolicy, bool) {
+	n, ok := configNodeByID(cfg, nodeID)
+	return n.Policy, ok
 }
 
 func policyForNode(cfg *model.ConfigPayload, nodeID int64) model.NodePolicy {
@@ -470,6 +479,7 @@ func (a *Agent) handleHealth(w http.ResponseWriter, r *http.Request) {
 		NICRxTotal:           rx,
 		NICTxTotal:           tx,
 		StaticHash:           a.st.StaticHash,
+		SyncPublicKey:        a.SyncPublicKeyB64(),
 		ManageStatic:         a.cfg.ManageStatic,
 		Epoch:                a.st.Epoch,
 		Drained:              a.st.Draining || policy.ManualDrain,
@@ -645,9 +655,37 @@ func (a *Agent) handleSync(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "node disabled"})
 		return
 	}
-	var req model.SyncRequest
-	if err := readJSONBody(r, &req); err != nil {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	r.Body.Close()
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "bad request"})
+		return
+	}
+	var req model.SyncRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "bad request"})
+		return
+	}
+	selfID := a.nodeID()
+	if req.NodeID <= 0 || req.NodeID == selfID {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden"})
+		return
+	}
+	a.mu.Lock()
+	cfg := a.cfgPayload
+	a.mu.Unlock()
+	if cfg == nil {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden"})
+		return
+	}
+	sender, ok := configNodeByID(cfg, req.NodeID)
+	if !ok || sender.Policy.Disabled || sender.SyncPublicKey == "" {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden"})
+		return
+	}
+	pub, err := model.DecodePublicKey(sender.SyncPublicKey)
+	if err != nil || model.VerifySyncRequest(pub, req.NodeID, body, r.Header.Get("X-Alloy-Sync-Signature")) != nil {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden"})
 		return
 	}
 	for _, e := range req.Ledger {
@@ -665,12 +703,11 @@ func (a *Agent) handleSync(w http.ResponseWriter, r *http.Request) {
 	}
 	_, version := a.configSnapshot()
 	writeJSON(w, http.StatusOK, model.SyncResponse{
-		NodeID:        a.nodeID(),
+		NodeID:        selfID,
 		Ledger:        a.ledger.Snapshot(),
 		ConfigVersion: version,
 	})
 }
-
 func (a *Agent) configSnapshot() (*model.SignedConfig, int64) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -1220,17 +1257,22 @@ func (a *Agent) syncPeers(ctx context.Context) {
 		return
 	}
 	for _, peer := range cfg.Nodes {
-		if peer.ID == selfID || peer.Policy.Disabled || strings.TrimSpace(peer.APIURL) == "" {
+		if peer.ID == selfID || peer.Policy.Disabled || strings.TrimSpace(peer.APIURL) == "" || peer.SyncPublicKey == "" {
 			continue
 		}
 		url := strings.TrimRight(peer.APIURL, "/") + "/v1/sync"
 		body, _ := json.Marshal(model.SyncRequest{NodeID: selfID, Ledger: snap})
+		sig, sigErr := model.SignSyncRequest(a.syncPriv, selfID, body)
+		if sigErr != nil {
+			a.logThrottled("sync-sign-"+strconv.FormatInt(peer.ID, 10), 30*time.Second, "agent: sign sync request: %v", sigErr)
+			continue
+		}
 		a.updatePeerStatus(peer, func(ps *model.PeerSyncStatus) { ps.LastAttempt = time.Now().Unix() })
 		reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(body))
 		if err == nil {
 			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("X-Alloy-Cluster-Secret", a.cfg.ClusterSecret)
+			req.Header.Set("X-Alloy-Sync-Signature", sig)
 		}
 		var resp *http.Response
 		if err == nil {
