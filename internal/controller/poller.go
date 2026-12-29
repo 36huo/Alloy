@@ -65,6 +65,10 @@ func (s *Server) pollAll(ctx context.Context) {
 }
 
 func (s *Server) nodeRequest(ctx context.Context, node *model.Node, method, path string, in, out any) (int, error) {
+	return s.nodeRequestTimeout(ctx, node, method, path, in, out, 6*time.Second)
+}
+
+func (s *Server) nodeRequestTimeout(ctx context.Context, node *model.Node, method, path string, in, out any, timeout time.Duration) (int, error) {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -73,7 +77,7 @@ func (s *Server) nodeRequest(ctx context.Context, node *model.Node, method, path
 		}
 		body = bytes.NewReader(b)
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	url := strings.TrimRight(node.APIURL, "/") + path
 	req, err := http.NewRequestWithContext(reqCtx, method, url, body)
@@ -263,6 +267,7 @@ func (s *Server) pollNode(ctx context.Context, node *model.Node, sc model.Signed
 		NodeID:               node.ID,
 		LastSeen:             now,
 		AgentVersion:         h.Version,
+		AgentArch:            h.Arch,
 		ConfigVersion:        appliedVer,
 		XrayOK:               h.XrayOK,
 		Drained:              h.Drained,

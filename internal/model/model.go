@@ -145,6 +145,7 @@ type NodeStatus struct {
 	NodeID               int64            `json:"node_id"`
 	LastSeen             int64            `json:"last_seen"`
 	AgentVersion         string           `json:"agent_version"`
+	AgentArch            string           `json:"agent_arch,omitempty"`
 	ConfigVersion        int64            `json:"config_version"`
 	XrayOK               bool             `json:"xray_ok"`
 	Drained              bool             `json:"drained"`
@@ -328,6 +329,21 @@ type StaticResponse struct {
 	Message string `json:"message,omitempty"`
 }
 
+type UpgradeRequest struct {
+	NodeID    int64  `json:"node_id"`
+	Version   string `json:"version"`
+	URL       string `json:"url"`
+	SHA256    string `json:"sha256"`
+	Algorithm string `json:"algorithm,omitempty"`
+	Signature string `json:"signature,omitempty"`
+}
+
+type UpgradeResponse struct {
+	Accepted bool   `json:"accepted"`
+	Version  string `json:"version"`
+	Message  string `json:"message,omitempty"`
+}
+
 type Health struct {
 	NodeID               int64            `json:"node_id"`
 	Version              string           `json:"version"`
@@ -342,6 +358,7 @@ type Health struct {
 	NICTxTotal           uint64           `json:"nic_tx_total"`
 	StaticHash           string           `json:"static_hash"`
 	SyncPublicKey        string           `json:"sync_public_key,omitempty"`
+	Arch                 string           `json:"arch,omitempty"`
 	ManageStatic         bool             `json:"manage_static"`
 	Epoch                string           `json:"epoch"`
 	Drained              bool             `json:"drained"`

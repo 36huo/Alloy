@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -203,5 +204,42 @@ func TestSignVerifySyncResponse(t *testing.T) {
 	reqSig, _ := SignSyncRequest(priv, 2, body)
 	if err := VerifySyncResponse(pub, 2, body, reqSig); err == nil {
 		t.Fatal("sync request signature must not verify as response")
+	}
+}
+
+func TestSignVerifyUpgrade(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := UpgradeRequest{
+		NodeID: 3, Version: "v9.9.9",
+		URL:    "https://github.com/36huo/Alloy/releases/download/v9.9.9/alloy-agent-linux-amd64",
+		SHA256: strings.Repeat("a", 64),
+	}
+	if err := SignUpgrade(priv, &req); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyUpgrade(pub, req); err != nil {
+		t.Fatalf("valid upgrade rejected: %v", err)
+	}
+	bad := req
+	bad.URL = "https://evil.example.com/agent"
+	if err := VerifyUpgrade(pub, bad); err == nil {
+		t.Fatal("tampered upgrade URL should fail")
+	}
+	bad = req
+	bad.NodeID = 4
+	if err := VerifyUpgrade(pub, bad); err == nil {
+		t.Fatal("tampered node id should fail")
+	}
+	bad = req
+	bad.Signature = ""
+	if err := VerifyUpgrade(pub, bad); err == nil {
+		t.Fatal("missing upgrade signature should fail")
+	}
+	otherPub, _, _ := ed25519.GenerateKey(nil)
+	if err := VerifyUpgrade(otherPub, req); err == nil {
+		t.Fatal("wrong controller key should fail")
 	}
 }

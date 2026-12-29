@@ -171,6 +171,7 @@ func (s *Store) migrate() error {
 			node_id INTEGER PRIMARY KEY,
 			last_seen INTEGER NOT NULL DEFAULT 0,
 			agent_version TEXT NOT NULL DEFAULT '',
+			agent_arch TEXT NOT NULL DEFAULT '',
 			xray_ok INTEGER NOT NULL DEFAULT 0,
 			user_count INTEGER NOT NULL DEFAULT 0,
 			hostname TEXT NOT NULL DEFAULT '',
@@ -227,6 +228,7 @@ func (s *Store) migrate() error {
 			{"sub_ua_filter", "TEXT NOT NULL DEFAULT ''"},
 		},
 		"node_status": {
+			{"agent_arch", "TEXT NOT NULL DEFAULT ''"},
 			{"config_version", "INTEGER NOT NULL DEFAULT 0"},
 			{"drained", "INTEGER NOT NULL DEFAULT 0"},
 			{"epoch", "TEXT NOT NULL DEFAULT ''"},
@@ -603,10 +605,10 @@ func (s *Store) UpsertNodeStatus(st *model.NodeStatus) error {
 	if len(syncJSON) == 0 || string(syncJSON) == "null" {
 		syncJSON = []byte("[]")
 	}
-	_, err := s.db.Exec(`INSERT INTO node_status(node_id,last_seen,agent_version,config_version,xray_ok,drained,user_count,hostname,load1,mem_total,mem_used,nic_rx_total,nic_tx_total,static_hash,epoch,provider_rx,provider_tx,provider_counted,provider_quota_bytes,provider_drain_percent,message,ledger_entries,ledger_digest,sync_peers)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(node_id) DO UPDATE SET last_seen=excluded.last_seen,agent_version=excluded.agent_version,config_version=excluded.config_version,xray_ok=excluded.xray_ok,drained=excluded.drained,user_count=excluded.user_count,hostname=excluded.hostname,load1=excluded.load1,mem_total=excluded.mem_total,mem_used=excluded.mem_used,nic_rx_total=excluded.nic_rx_total,nic_tx_total=excluded.nic_tx_total,static_hash=excluded.static_hash,epoch=excluded.epoch,provider_rx=excluded.provider_rx,provider_tx=excluded.provider_tx,provider_counted=excluded.provider_counted,provider_quota_bytes=excluded.provider_quota_bytes,provider_drain_percent=excluded.provider_drain_percent,message=excluded.message,ledger_entries=excluded.ledger_entries,ledger_digest=excluded.ledger_digest,sync_peers=excluded.sync_peers`,
-		st.NodeID, st.LastSeen, st.AgentVersion, st.ConfigVersion, boolInt(st.XrayOK), boolInt(st.Drained), st.UserCount, st.Hostname, st.Load1,
+	_, err := s.db.Exec(`INSERT INTO node_status(node_id,last_seen,agent_version,agent_arch,config_version,xray_ok,drained,user_count,hostname,load1,mem_total,mem_used,nic_rx_total,nic_tx_total,static_hash,epoch,provider_rx,provider_tx,provider_counted,provider_quota_bytes,provider_drain_percent,message,ledger_entries,ledger_digest,sync_peers)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(node_id) DO UPDATE SET last_seen=excluded.last_seen,agent_version=excluded.agent_version,agent_arch=excluded.agent_arch,config_version=excluded.config_version,xray_ok=excluded.xray_ok,drained=excluded.drained,user_count=excluded.user_count,hostname=excluded.hostname,load1=excluded.load1,mem_total=excluded.mem_total,mem_used=excluded.mem_used,nic_rx_total=excluded.nic_rx_total,nic_tx_total=excluded.nic_tx_total,static_hash=excluded.static_hash,epoch=excluded.epoch,provider_rx=excluded.provider_rx,provider_tx=excluded.provider_tx,provider_counted=excluded.provider_counted,provider_quota_bytes=excluded.provider_quota_bytes,provider_drain_percent=excluded.provider_drain_percent,message=excluded.message,ledger_entries=excluded.ledger_entries,ledger_digest=excluded.ledger_digest,sync_peers=excluded.sync_peers`,
+		st.NodeID, st.LastSeen, st.AgentVersion, st.AgentArch, st.ConfigVersion, boolInt(st.XrayOK), boolInt(st.Drained), st.UserCount, st.Hostname, st.Load1,
 		st.MemTotal, st.MemUsed, st.NICRxTotal, st.NICTxTotal, st.StaticHash, st.Epoch, st.ProviderRX, st.ProviderTX, st.ProviderCounted, st.ProviderQuotaBytes, st.ProviderDrainPercent, st.Message,
 		st.LedgerEntries, st.LedgerDigest, string(syncJSON))
 	return err
@@ -616,7 +618,7 @@ func scanStatus(sc interface{ Scan(...any) error }) (model.NodeStatus, error) {
 	var st model.NodeStatus
 	var xrayOK, drained int
 	var syncJSON string
-	err := sc.Scan(&st.NodeID, &st.LastSeen, &st.AgentVersion, &st.ConfigVersion, &xrayOK, &drained, &st.UserCount, &st.Hostname, &st.Load1,
+	err := sc.Scan(&st.NodeID, &st.LastSeen, &st.AgentVersion, &st.AgentArch, &st.ConfigVersion, &xrayOK, &drained, &st.UserCount, &st.Hostname, &st.Load1,
 		&st.MemTotal, &st.MemUsed, &st.NICRxTotal, &st.NICTxTotal, &st.StaticHash, &st.Epoch, &st.ProviderRX, &st.ProviderTX, &st.ProviderCounted, &st.ProviderQuotaBytes, &st.ProviderDrainPercent, &st.Message,
 		&st.LedgerEntries, &st.LedgerDigest, &syncJSON)
 	st.XrayOK = xrayOK != 0
@@ -628,7 +630,7 @@ func scanStatus(sc interface{ Scan(...any) error }) (model.NodeStatus, error) {
 }
 
 func (s *Store) GetNodeStatus(nodeID int64) (*model.NodeStatus, error) {
-	row := s.db.QueryRow(`SELECT node_id,last_seen,agent_version,config_version,xray_ok,drained,user_count,hostname,load1,mem_total,mem_used,nic_rx_total,nic_tx_total,static_hash,epoch,provider_rx,provider_tx,provider_counted,provider_quota_bytes,provider_drain_percent,message,ledger_entries,ledger_digest,sync_peers FROM node_status WHERE node_id=?`, nodeID)
+	row := s.db.QueryRow(`SELECT node_id,last_seen,agent_version,agent_arch,config_version,xray_ok,drained,user_count,hostname,load1,mem_total,mem_used,nic_rx_total,nic_tx_total,static_hash,epoch,provider_rx,provider_tx,provider_counted,provider_quota_bytes,provider_drain_percent,message,ledger_entries,ledger_digest,sync_peers FROM node_status WHERE node_id=?`, nodeID)
 	st, err := scanStatus(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -640,7 +642,7 @@ func (s *Store) GetNodeStatus(nodeID int64) (*model.NodeStatus, error) {
 }
 
 func (s *Store) ListNodeStatuses() (map[int64]model.NodeStatus, error) {
-	rows, err := s.db.Query(`SELECT node_id,last_seen,agent_version,config_version,xray_ok,drained,user_count,hostname,load1,mem_total,mem_used,nic_rx_total,nic_tx_total,static_hash,epoch,provider_rx,provider_tx,provider_counted,provider_quota_bytes,provider_drain_percent,message,ledger_entries,ledger_digest,sync_peers FROM node_status`)
+	rows, err := s.db.Query(`SELECT node_id,last_seen,agent_version,agent_arch,config_version,xray_ok,drained,user_count,hostname,load1,mem_total,mem_used,nic_rx_total,nic_tx_total,static_hash,epoch,provider_rx,provider_tx,provider_counted,provider_quota_bytes,provider_drain_percent,message,ledger_entries,ledger_digest,sync_peers FROM node_status`)
 	if err != nil {
 		return nil, err
 	}

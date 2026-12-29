@@ -409,6 +409,8 @@ cfg = {
     "xray_service": "xray",
     "haproxy_service": "haproxy",
     "shadowtls_service": "shadowtls",
+    "upgrade_binary_path": "/usr/local/bin/alloy-agent",
+    "upgrade_service": "alloy-agent",
     "mock": False,
     "mock_traffic": False,
 }

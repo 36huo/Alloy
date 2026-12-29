@@ -483,6 +483,7 @@ async function renderNodes(root){
           <button class="btn secondary small" data-edit="${n.id}">编辑</button>
           ${n.node_type==='vless_ws'?'':`<button class="btn secondary small" data-bundle="${n.id}">配置</button>`}
           <button class="btn secondary small" data-drain="${n.id}">${n.manual_drain?'恢复运行':'手工 Drain'}</button>
+          <button class="btn secondary small" data-upgrade="${n.id}">升级 Agent</button>
           <button class="btn secondary small" data-sync="${n.id}">同步状态</button>
           <button class="btn danger small" data-del="${n.id}">删除</button>
         </div></td>
@@ -510,6 +511,15 @@ async function renderNodes(root){
       if (r && r.deleted === false) toast(r.message || '节点离线，已禁用但尚未完成撤销，请稍后重试删除', true);
       else toast('节点已删除并已下发撤销配置');
       render();
+    } catch(e){ toast(e.message, true); }
+  });
+  $$('[data-upgrade]', root).forEach(b => b.onclick = async () => {
+    const n = nodes.find(x => x.id == b.dataset.upgrade);
+    if (!confirm(`升级节点 ${n.name} 的 Agent 到 Controller 当前版本？\n\n节点会下载校验新二进制并重启一次，期间短暂离线；新版本启动失败会自动回滚。`)) return;
+    try {
+      const r = await api(`/api/nodes/${n.id}/upgrade`, {method:'POST'});
+      toast(r.message || '升级指令已发送');
+      [5000, 15000, 30000].forEach(ms => setTimeout(() => { if (state.view === 'nodes') render(); }, ms));
     } catch(e){ toast(e.message, true); }
   });
   $$('[data-bundle]', root).forEach(b => b.onclick = async () => {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
@@ -15,10 +16,12 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -66,6 +69,8 @@ type Agent struct {
 	syncRateMu sync.Mutex
 	syncRate   map[string]*syncRateWindow
 	syncSem    chan struct{}
+
+	upgrading bool
 }
 
 type syncRateWindow struct {
@@ -293,6 +298,7 @@ func (a *Agent) routes() http.Handler {
 	mux.HandleFunc("GET /v1/health", a.authNode(a.handleHealth))
 	mux.HandleFunc("PUT /v1/config", a.authNode(a.handlePutConfig))
 	mux.HandleFunc("PUT /v1/static", a.authNode(a.handlePutStatic))
+	mux.HandleFunc("POST /v1/upgrade", a.authNode(a.handleUpgrade))
 	mux.HandleFunc("GET /v1/usage", a.authNode(a.handleUsage))
 	mux.HandleFunc("POST /v1/sync", a.handleSync)
 	return mux
@@ -501,6 +507,7 @@ func (a *Agent) handleHealth(w http.ResponseWriter, r *http.Request) {
 		NICTxTotal:           tx,
 		StaticHash:           a.st.StaticHash,
 		SyncPublicKey:        a.SyncPublicKeyB64(),
+		Arch:                 runtime.GOARCH,
 		ManageStatic:         a.cfg.ManageStatic,
 		Epoch:                a.st.Epoch,
 		Drained:              a.st.Draining || policy.ManualDrain,
@@ -603,6 +610,264 @@ func (a *Agent) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, model.PutConfigResponse{AppliedVersion: a.currentVersion(), Updated: updated})
+}
+
+const (
+	maxUpgradeBinaryBytes = 128 << 20
+	upgradeVersionRe      = `^v[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$`
+)
+
+var upgradeVersionPattern = regexp.MustCompile(upgradeVersionRe)
+
+func validateUpgradeURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return fmt.Errorf("invalid upgrade URL")
+	}
+	if !strings.EqualFold(u.Scheme, "https") || u.Host == "" || u.User != nil {
+		return fmt.Errorf("upgrade URL must be https")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "github.com" || strings.HasSuffix(host, ".githubusercontent.com") {
+		return nil
+	}
+	return fmt.Errorf("upgrade URL host not allowed: %s", host)
+}
+
+func validateUpgradeRequest(req model.UpgradeRequest, selfID int64) error {
+	if req.NodeID <= 0 || req.NodeID != selfID {
+		return fmt.Errorf("upgrade request node id mismatch")
+	}
+	if !model.ValidUpgradeVersion(req.Version) || !upgradeVersionPattern.MatchString(req.Version) {
+		return fmt.Errorf("invalid upgrade version")
+	}
+	if err := validateUpgradeURL(req.URL); err != nil {
+		return err
+	}
+	if len(req.SHA256) != 64 {
+		return fmt.Errorf("invalid upgrade sha256")
+	}
+	if _, err := hex.DecodeString(req.SHA256); err != nil {
+		return fmt.Errorf("invalid upgrade sha256")
+	}
+	return nil
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
+}
+
+func (a *Agent) upgradeTargetBinary() (string, error) {
+	p := strings.TrimSpace(a.cfg.UpgradeBinaryPath)
+	if p == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		p = exe
+	}
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		p = resolved
+	}
+	return filepath.Clean(p), nil
+}
+
+func (a *Agent) upgradeService(binaryPath string) string {
+	if s := strings.TrimSpace(a.cfg.UpgradeService); s != "" {
+		return s
+	}
+	if strings.Contains(filepath.Base(binaryPath), "agent-lite") {
+		return "alloy-agent-lite"
+	}
+	return "alloy-agent"
+}
+
+func copyFileForBackup(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(dst)
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		os.Remove(dst)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(dst)
+		return err
+	}
+	return os.Chmod(dst, 0755)
+}
+
+func (a *Agent) scheduleUpgrade(parent context.Context, req model.UpgradeRequest) error {
+	target, err := a.upgradeTargetBinary()
+	if err != nil {
+		return fmt.Errorf("locate current binary: %w", err)
+	}
+	service := a.upgradeService(target)
+	systemdRun, err := exec.LookPath("systemd-run")
+	if err != nil {
+		return fmt.Errorf("systemd-run not found: %w", err)
+	}
+	dir := filepath.Dir(target)
+	tmpFile, err := os.CreateTemp(dir, ".alloy-upgrade-*")
+	if err != nil {
+		return fmt.Errorf("create temp binary: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			os.Remove(tmpPath)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
+	defer cancel()
+	client := &http.Client{
+		Timeout: 5 * time.Minute,
+		CheckRedirect: func(r *http.Request, via []*http.Request) error {
+			if len(via) > 5 {
+				return fmt.Errorf("too many redirects")
+			}
+			return validateUpgradeURL(r.URL.String())
+		},
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, req.URL, nil)
+	if err != nil {
+		tmpFile.Close()
+		return err
+	}
+	httpReq.Header.Set("User-Agent", "alloy-agent-upgrade")
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		tmpFile.Close()
+		return fmt.Errorf("download binary: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		tmpFile.Close()
+		return fmt.Errorf("download binary: HTTP %d", resp.StatusCode)
+	}
+	hasher := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(tmpFile, hasher), io.LimitReader(resp.Body, maxUpgradeBinaryBytes+1))
+	if copyErr != nil {
+		tmpFile.Close()
+		return fmt.Errorf("download binary: %w", copyErr)
+	}
+	if n > maxUpgradeBinaryBytes {
+		tmpFile.Close()
+		return fmt.Errorf("upgrade binary too large")
+	}
+	if err := tmpFile.Sync(); err != nil {
+		tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+	sum := hex.EncodeToString(hasher.Sum(nil))
+	if !strings.EqualFold(sum, req.SHA256) {
+		return fmt.Errorf("upgrade sha256 mismatch")
+	}
+	if err := os.Chmod(tmpPath, 0755); err != nil {
+		return err
+	}
+	// Verify the downloaded binary runs and reports the expected version.
+	vctx, vcancel := context.WithTimeout(context.Background(), 10*time.Second)
+	out, verr := exec.CommandContext(vctx, tmpPath, "--version").CombinedOutput()
+	vcancel()
+	if verr != nil {
+		return fmt.Errorf("verify new binary: %v: %s", verr, clampErrorString(string(out), 200))
+	}
+	if !strings.Contains(string(out), req.Version) {
+		return fmt.Errorf("new binary version mismatch: %s", clampErrorString(string(out), 200))
+	}
+	backupPath := filepath.Join(dir, fmt.Sprintf(".%s.bak.%d", filepath.Base(target), time.Now().UnixNano()))
+	if err := copyFileForBackup(target, backupPath); err != nil {
+		return fmt.Errorf("backup current binary: %w", err)
+	}
+	if err := os.MkdirAll(a.cfg.StateDir, 0755); err != nil {
+		os.Remove(backupPath)
+		return err
+	}
+	scriptPath := filepath.Join(a.cfg.StateDir, fmt.Sprintf(".alloy-upgrade-%d.sh", time.Now().UnixNano()))
+	script := "#!/bin/sh\n" +
+		"sleep 1\n" +
+		"if ! mv -f " + shellQuote(tmpPath) + " " + shellQuote(target) + "; then\n" +
+		"  rm -f " + shellQuote(tmpPath) + " " + shellQuote(backupPath) + " " + shellQuote(scriptPath) + "\n" +
+		"  exit 1\n" +
+		"fi\n" +
+		"systemctl restart " + shellQuote(service) + " >/dev/null 2>&1\n" +
+		"sleep 20\n" +
+		"if systemctl is-active --quiet " + shellQuote(service) + "; then\n" +
+		"  rm -f " + shellQuote(backupPath) + "\n" +
+		"else\n" +
+		"  mv -f " + shellQuote(backupPath) + " " + shellQuote(target) + "\n" +
+		"  systemctl restart " + shellQuote(service) + " >/dev/null 2>&1\n" +
+		"fi\n" +
+		"rm -f " + shellQuote(scriptPath) + "\n"
+	if err := os.WriteFile(scriptPath, []byte(script), 0700); err != nil {
+		os.Remove(backupPath)
+		return err
+	}
+	unit := fmt.Sprintf("alloy-agent-upgrade-%d-%d", a.nodeID(), time.Now().UnixNano())
+	cmd := exec.Command(systemdRun, "--quiet", "--collect", "--unit="+unit, "/bin/sh", scriptPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		os.Remove(backupPath)
+		os.Remove(scriptPath)
+		return fmt.Errorf("schedule upgrade helper: %v: %s", err, clampErrorString(string(out), 200))
+	}
+	cleanupTmp = false // helper now owns tmpPath/backupPath/scriptPath
+	return nil
+}
+
+func (a *Agent) handleUpgrade(w http.ResponseWriter, r *http.Request) {
+	var req model.UpgradeRequest
+	if err := readJSONBody(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "bad request"})
+		return
+	}
+	pub := a.getControllerPublicKey()
+	if len(pub) == 0 {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "controller public key not pinned"})
+		return
+	}
+	if err := model.VerifyUpgrade(pub, req); err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "upgrade signature invalid"})
+		return
+	}
+	if err := validateUpgradeRequest(req, a.nodeID()); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	a.mu.Lock()
+	if a.upgrading {
+		a.mu.Unlock()
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "upgrade already in progress"})
+		return
+	}
+	a.upgrading = true
+	a.mu.Unlock()
+	if err := a.scheduleUpgrade(r.Context(), req); err != nil {
+		a.mu.Lock()
+		a.upgrading = false
+		a.mu.Unlock()
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusAccepted, model.UpgradeResponse{
+		Accepted: true, Version: req.Version, Message: "upgrade scheduled, service will restart",
+	})
 }
 
 func validateStaticFiles(files []model.StaticFile) error {

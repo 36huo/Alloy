@@ -1,10 +1,15 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"alloy/internal/configgen"
@@ -185,5 +190,74 @@ func TestRevocationConfigNodeBinding(t *testing.T) {
 	}
 	if !a.selfInactive() {
 		t.Fatal("node should be inactive after own revocation config")
+	}
+}
+
+func TestUpgradeValidationAndSignature(t *testing.T) {
+	if err := validateUpgradeURL("https://github.com/36huo/Alloy/releases/download/v1.0.0/alloy-agent-linux-amd64"); err != nil {
+		t.Fatalf("github URL should be allowed: %v", err)
+	}
+	if err := validateUpgradeURL("https://release-assets.githubusercontent.com/foo"); err != nil {
+		t.Fatalf("githubusercontent URL should be allowed: %v", err)
+	}
+	for _, u := range []string{"http://github.com/x", "https://evil.example.com/x", "file:///etc/passwd", "https://user@github.com/x"} {
+		if err := validateUpgradeURL(u); err == nil {
+			t.Fatalf("URL should be rejected: %s", u)
+		}
+	}
+	base := model.UpgradeRequest{
+		NodeID: 1, Version: "v1.2.3",
+		URL:    "https://github.com/36huo/Alloy/releases/download/v1.2.3/alloy-agent-linux-amd64",
+		SHA256: strings.Repeat("a", 64),
+	}
+	if err := validateUpgradeRequest(base, 1); err != nil {
+		t.Fatalf("valid upgrade fields rejected: %v", err)
+	}
+	bad := base
+	bad.NodeID = 2
+	if err := validateUpgradeRequest(bad, 1); err == nil {
+		t.Fatal("wrong node id should be rejected")
+	}
+	bad = base
+	bad.Version = "dev"
+	if err := validateUpgradeRequest(bad, 1); err == nil {
+		t.Fatal("invalid version should be rejected")
+	}
+	bad = base
+	bad.SHA256 = "zz"
+	if err := validateUpgradeRequest(bad, 1); err == nil {
+		t.Fatal("invalid sha should be rejected")
+	}
+	// HTTP handler must reject unsigned and wrong-node signed instructions.
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultConfig()
+	cfg.StateDir = t.TempDir()
+	cfg.APIToken = "token-123456"
+	cfg.NodeID = 1
+	cfg.ControllerPublicKey = model.EncodePublicKey(pub)
+	a, err := NewWithBackend(cfg, xrayapi.NewMock(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(req model.UpgradeRequest) int {
+		b, _ := json.Marshal(req)
+		r := httptest.NewRequest(http.MethodPost, "/v1/upgrade", bytes.NewReader(b))
+		rec := httptest.NewRecorder()
+		a.handleUpgrade(rec, r)
+		return rec.Code
+	}
+	if code := post(base); code != http.StatusForbidden {
+		t.Fatalf("unsigned upgrade should be 403, got %d", code)
+	}
+	wrongNode := base
+	wrongNode.NodeID = 2
+	if err := model.SignUpgrade(priv, &wrongNode); err != nil {
+		t.Fatal(err)
+	}
+	if code := post(wrongNode); code != http.StatusBadRequest {
+		t.Fatalf("wrong-node upgrade should be 400, got %d", code)
 	}
 }

@@ -1,10 +1,13 @@
 package controller
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"regexp"
@@ -453,6 +456,118 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"node": n})
 }
 
+func parseReleaseSHA256SUMS(data []byte, asset string) (string, error) {
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) < 2 {
+			continue
+		}
+		name := strings.TrimPrefix(fields[1], "*")
+		if name != asset {
+			continue
+		}
+		h := strings.ToLower(fields[0])
+		if len(h) != 64 {
+			return "", fmt.Errorf("invalid sha256 for %s", asset)
+		}
+		if _, err := hex.DecodeString(h); err != nil {
+			return "", fmt.Errorf("invalid sha256 for %s", asset)
+		}
+		return h, nil
+	}
+	return "", fmt.Errorf("asset %s not found in SHA256SUMS", asset)
+}
+
+func (s *Server) fetchReleaseSHA256(version, asset string) (string, error) {
+	url := strings.TrimRight(s.releaseBase, "/") + "/" + version + "/SHA256SUMS"
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", err
+	}
+	client := &http.Client{Timeout: 20 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("fetch %s: HTTP %d", url, resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	return parseReleaseSHA256SUMS(data, asset)
+}
+
+func (s *Server) handleNodeUpgrade(w http.ResponseWriter, r *http.Request) {
+	node, err := s.nodeByID(r)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "node not found")
+		return
+	}
+	if !node.Enabled {
+		writeErr(w, http.StatusBadRequest, "节点已禁用")
+		return
+	}
+	target := strings.TrimSpace(s.version)
+	if !model.ValidUpgradeVersion(target) {
+		writeErr(w, http.StatusBadRequest, "Controller 版本不是可升级的 release 版本")
+		return
+	}
+	st, err := s.store.GetNodeStatus(node.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if st == nil || strings.TrimSpace(st.AgentArch) == "" {
+		writeErr(w, http.StatusBadRequest, "节点尚未上报架构，请先手动把该节点 Agent 升级到支持远程升级的版本")
+		return
+	}
+	if st.LastSeen == 0 || time.Now().Unix()-st.LastSeen > 60 {
+		writeErr(w, http.StatusBadRequest, "节点当前离线")
+		return
+	}
+	arch := strings.TrimSpace(st.AgentArch)
+	if arch != "amd64" && arch != "arm64" {
+		writeErr(w, http.StatusBadRequest, "不支持的节点架构: "+arch)
+		return
+	}
+	asset := "alloy-agent-linux-" + arch
+	if node.IsVLESSWS() {
+		asset = "alloy-agent-lite-linux-" + arch
+	}
+	hash, err := s.fetchReleaseSHA256(target, asset)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "获取 release 校验信息失败: "+err.Error())
+		return
+	}
+	binaryURL := strings.TrimRight(s.releaseBase, "/") + "/" + target + "/" + asset
+	up := model.UpgradeRequest{NodeID: node.ID, Version: target, URL: binaryURL, SHA256: hash}
+	if err := model.SignUpgrade(s.signingPriv, &up); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	nodeCopy := *node
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+		defer cancel()
+		var resp model.UpgradeResponse
+		if _, err := s.nodeRequestTimeout(ctx, &nodeCopy, http.MethodPost, "/v1/upgrade", up, &resp, 6*time.Minute); err != nil {
+			log.Printf("controller: upgrade node %d (%s) to %s failed: %v", nodeCopy.ID, nodeCopy.Name, target, err)
+			return
+		}
+		log.Printf("controller: upgrade node %d (%s) to %s accepted: %s", nodeCopy.ID, nodeCopy.Name, target, resp.Message)
+	}()
+	s.store.AddAudit(adminFrom(r).Username, "node.upgrade", fmt.Sprintf("node %d %s -> %s", node.ID, node.Name, target))
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"ok": true, "accepted": true, "version": target,
+		"message": fmt.Sprintf("升级指令已发送，节点将下载并重启到 %s", target),
+	})
+}
+
 func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 	n, err := s.nodeByID(r)
 	if err != nil {
@@ -540,20 +655,22 @@ func (s *Server) handleNodeBundle(w http.ResponseWriter, r *http.Request) {
 			"static_hash": "",
 			"files":       []model.StaticFile{},
 			"agent_config": map[string]any{
-				"node_id":            node.ID,
-				"api_token":          node.APIToken,
-				"listen":             "127.0.0.1:8848",
-				"state_dir":          "/var/lib/alloy-lite",
-				"xray_api":           "127.0.0.1:10085",
-				"reconcile_interval": "5s",
-				"stats_interval":     "30s",
-				"sync_interval":      "2m",
-				"manage_static":      false,
-				"manage_ss":          false,
-				"vless_inbound_tag":  "vless-ws",
-				"vless_flow":         "",
-				"mock":               false,
-				"mock_traffic":       false,
+				"node_id":             node.ID,
+				"api_token":           node.APIToken,
+				"listen":              "127.0.0.1:8848",
+				"state_dir":           "/var/lib/alloy-lite",
+				"xray_api":            "127.0.0.1:10085",
+				"reconcile_interval":  "5s",
+				"stats_interval":      "30s",
+				"sync_interval":       "2m",
+				"manage_static":       false,
+				"manage_ss":           false,
+				"vless_inbound_tag":   "vless-ws",
+				"vless_flow":          "",
+				"upgrade_binary_path": "/usr/local/bin/alloy-agent-lite",
+				"upgrade_service":     "alloy-agent-lite",
+				"mock":                false,
+				"mock_traffic":        false,
 			},
 		})
 		return
@@ -583,6 +700,8 @@ func (s *Server) handleNodeBundle(w http.ResponseWriter, r *http.Request) {
 			"xray_service":        "xray",
 			"haproxy_service":     "haproxy",
 			"shadowtls_service":   "shadowtls",
+			"upgrade_binary_path": "/usr/local/bin/alloy-agent",
+			"upgrade_service":     "alloy-agent",
 		},
 	})
 }

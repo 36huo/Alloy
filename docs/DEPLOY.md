@@ -137,6 +137,18 @@ systemctl enable --now xray shadowtls haproxy alloy-agent
 - Leader 恢复：轮询节点健康，按版本号推送更新的配置；节点通过版本号只接受更高版本的签名配置。
 - Leader 配置版本在用户/节点/设置变更时单调递增，并用 Controller 的 Ed25519 私钥签名，节点保存 Controller 公钥验签。
 
+### 远程升级 Agent
+
+升级到包含远程升级功能的版本（v0.3.3+）后，Controller 面板节点列表提供“升级 Agent”按钮：
+
+- Controller 从自身版本对应的 GitHub Release 获取 `SHA256SUMS` 和目标架构二进制地址（full 节点用 `alloy-agent`，lite 节点用 `alloy-agent-lite`）；
+- 使用 Controller Ed25519 私钥签发升级指令（绑定 node_id、目标版本、下载地址、SHA256）；
+- Agent 校验 Controller 签名和自身 node_id，只允许 HTTPS GitHub/raw.githubusercontent.com 下载地址，校验 SHA256 并执行 `--version` 验证；
+- 下载完成后由独立 systemd transient unit 替换二进制并重启服务，20 秒内服务不存活则自动恢复旧二进制；
+- Controller 默认 release base 为 `https://github.com/36huo/Alloy/releases/download`，可通过 Controller 启动参数 `--release-base` 覆盖。
+
+注意：旧 Agent 没有 `/v1/upgrade` 和架构上报，第一次升级到支持远程升级的版本仍需手动执行一次 `deploy.sh` / `deploy-agent-lite.sh`；之后即可在面板远程升级。升级期间节点会短暂离线重启。
+
 ### Agent-lite / VLESS+WS 节点（不安装 HAProxy/Caddy）
 
 如果 VPS 上已经有 nginx（HTTPS 证书）和自己配置的 Xray VLESS+WS inbound，不想让 Alloy 管理 HAProxy / Caddy / ShadowTLS，可以使用 `alloy-agent-lite`：

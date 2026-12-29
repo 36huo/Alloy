@@ -32,6 +32,8 @@ type Config struct {
 	VlessInboundTag     string        `json:"vless_inbound_tag"`
 	VlessFlow           string        `json:"vless_flow"`
 	ManageSS            bool          `json:"manage_ss"`
+	UpgradeBinaryPath   string        `json:"upgrade_binary_path,omitempty"`
+	UpgradeService      string        `json:"upgrade_service,omitempty"`
 	Version             string        `json:"-"`
 }
 
@@ -58,6 +60,8 @@ type fileConfig struct {
 	VlessInboundTag     *string `json:"vless_inbound_tag"`
 	VlessFlow           *string `json:"vless_flow"`
 	ManageSS            *bool   `json:"manage_ss"`
+	UpgradeBinaryPath   string  `json:"upgrade_binary_path"`
+	UpgradeService      string  `json:"upgrade_service"`
 }
 
 func DefaultConfig() Config {
@@ -177,6 +181,12 @@ func LoadConfigWithDefaults(path string, cfg Config) (Config, error) {
 		}
 		if fc.ManageSS != nil {
 			cfg.ManageSS = *fc.ManageSS
+		}
+		if fc.UpgradeBinaryPath != "" {
+			cfg.UpgradeBinaryPath = fc.UpgradeBinaryPath
+		}
+		if fc.UpgradeService != "" {
+			cfg.UpgradeService = fc.UpgradeService
 		}
 	}
 	if cfg.ReconcileInterval < time.Second {

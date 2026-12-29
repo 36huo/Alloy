@@ -29,6 +29,7 @@ func main() {
 		tlsCert      = flag.String("tls-cert", "", "optional TLS certificate file")
 		tlsKey       = flag.String("tls-key", "", "optional TLS key file")
 		pollInterval = flag.Duration("poll", 10*time.Second, "node poll/push interval")
+		releaseBase  = flag.String("release-base", "https://github.com/36huo/Alloy/releases/download", "release asset base URL for remote agent upgrades")
 		showVer      = flag.Bool("version", false, "print version")
 	)
 	flag.Parse()
@@ -81,6 +82,7 @@ func main() {
 
 	srv := controller.NewServer(st, version)
 	srv.SetPollInterval(*pollInterval)
+	srv.SetReleaseBase(*releaseBase)
 	httpSrv := &http.Server{
 		Addr:              *listen,
 		Handler:           srv.Handler(),

@@ -128,6 +128,8 @@ cfg = {
     "vless_inbound_tag": tag,
     "vless_flow": "",
     "xray_service": "xray",
+    "upgrade_binary_path": "/usr/local/bin/alloy-agent-lite",
+    "upgrade_service": "alloy-agent-lite",
     "mock": False,
     "mock_traffic": False,
 }

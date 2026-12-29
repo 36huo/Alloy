@@ -36,6 +36,8 @@ type Server struct {
 	logMu    sync.Mutex
 	lastLogs map[string]time.Time
 
+	releaseBase string
+
 	signingPriv ed25519.PrivateKey
 	signingPub  ed25519.PublicKey
 
@@ -59,6 +61,7 @@ func NewServer(st *store.Store, version string) *Server {
 		httpc:        &http.Client{Timeout: 8 * time.Second},
 		pollInterval: 10 * time.Second,
 		lastLogs:     map[string]time.Time{},
+		releaseBase:  "https://github.com/36huo/Alloy/releases/download",
 	}
 	if _, err := st.EnsureClusterSecret(randToken); err != nil {
 		log.Printf("controller: ensure cluster secret: %v", err)
@@ -112,6 +115,12 @@ func (s *Server) SetPollInterval(d time.Duration) {
 	}
 }
 
+func (s *Server) SetReleaseBase(v string) {
+	if v = strings.TrimSpace(v); v != "" {
+		s.releaseBase = strings.TrimRight(v, "/")
+	}
+}
+
 func (s *Server) logThrottled(key string, dur time.Duration, format string, args ...any) {
 	s.logMu.Lock()
 	defer s.logMu.Unlock()
@@ -135,6 +144,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/nodes/{id}", s.requireAdmin(s.handleDeleteNode))
 	s.mux.HandleFunc("GET /api/nodes/{id}/bundle", s.requireAdmin(s.handleNodeBundle))
 	s.mux.HandleFunc("POST /api/nodes/{id}/drain", s.requireAdmin(s.handleNodeDrain))
+	s.mux.HandleFunc("POST /api/nodes/{id}/upgrade", s.requireAdmin(s.handleNodeUpgrade))
 	s.mux.HandleFunc("GET /api/users", s.requireAdmin(s.handleListUsers))
 	s.mux.HandleFunc("POST /api/users", s.requireAdmin(s.handleCreateUser))
 	s.mux.HandleFunc("GET /api/users/{id}", s.requireAdmin(s.handleGetUser))

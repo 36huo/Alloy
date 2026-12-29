@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"regexp"
 )
 
 const (
@@ -15,6 +16,7 @@ const (
 	staticSignDomain       = "alloy-static-v1\n"
 	syncSignDomain         = "alloy-sync-v1\n"
 	syncResponseSignDomain = "alloy-sync-response-v1\n"
+	upgradeSignDomain      = "alloy-upgrade-v1\n"
 )
 
 func domainSignedBytes(domain string, payload []byte) []byte {
@@ -204,6 +206,61 @@ func VerifySyncResponse(pub ed25519.PublicKey, nodeID int64, body []byte, sigB64
 	prefix := fmt.Sprintf("%s%d\n", syncResponseSignDomain, nodeID)
 	if !ed25519.Verify(pub, domainSignedBytes(prefix, body), sig) {
 		return fmt.Errorf("sync response signature mismatch")
+	}
+	return nil
+}
+
+var upgradeVersionRe = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$`)
+
+// ValidUpgradeVersion reports whether v looks like a release tag version.
+func ValidUpgradeVersion(v string) bool { return upgradeVersionRe.MatchString(v) }
+
+type upgradePayload struct {
+	NodeID  int64  `json:"node_id"`
+	Version string `json:"version"`
+	URL     string `json:"url"`
+	SHA256  string `json:"sha256"`
+}
+
+func upgradePayloadBytes(req UpgradeRequest) ([]byte, error) {
+	return json.Marshal(upgradePayload{NodeID: req.NodeID, Version: req.Version, URL: req.URL, SHA256: req.SHA256})
+}
+
+// SignUpgrade signs a node agent upgrade instruction with the controller key.
+func SignUpgrade(priv ed25519.PrivateKey, req *UpgradeRequest) error {
+	if len(priv) != ed25519.PrivateKeySize {
+		return fmt.Errorf("invalid controller private key")
+	}
+	b, err := upgradePayloadBytes(*req)
+	if err != nil {
+		return err
+	}
+	req.Algorithm = staticAlgorithm
+	req.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, domainSignedBytes(upgradeSignDomain, b)))
+	return nil
+}
+
+// VerifyUpgrade verifies an upgrade instruction signature.
+func VerifyUpgrade(pub ed25519.PublicKey, req UpgradeRequest) error {
+	if len(pub) != ed25519.PublicKeySize {
+		return fmt.Errorf("invalid controller public key")
+	}
+	if req.Signature == "" {
+		return fmt.Errorf("missing upgrade signature")
+	}
+	if req.Algorithm != "" && req.Algorithm != staticAlgorithm {
+		return fmt.Errorf("unsupported upgrade signature algorithm")
+	}
+	sig, err := base64.StdEncoding.DecodeString(req.Signature)
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return fmt.Errorf("invalid upgrade signature encoding")
+	}
+	b, err := upgradePayloadBytes(req)
+	if err != nil {
+		return err
+	}
+	if !ed25519.Verify(pub, domainSignedBytes(upgradeSignDomain, b), sig) {
+		return fmt.Errorf("upgrade signature mismatch")
 	}
 	return nil
 }
