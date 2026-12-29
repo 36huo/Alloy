@@ -62,6 +62,8 @@ func main() {
 			}
 			pw = base64.RawURLEncoding.EncodeToString(b)
 			generated = true
+		} else if len(pw) < 8 {
+			log.Fatalf("initial admin password must be at least 8 characters")
 		}
 		hash, err := controller.HashPasswordForInit(pw)
 		if err != nil {

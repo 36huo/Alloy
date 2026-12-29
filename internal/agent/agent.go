@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -61,7 +62,25 @@ type Agent struct {
 
 	logMu    sync.Mutex
 	lastLogs map[string]time.Time
+
+	syncRateMu sync.Mutex
+	syncRate   map[string]*syncRateWindow
+	syncSem    chan struct{}
 }
+
+type syncRateWindow struct {
+	windowStart time.Time
+	count       int
+}
+
+const (
+	maxSyncBodyBytes  = 4 << 20
+	maxSyncEntries    = 20000
+	maxSyncErrSnippet = 256
+	syncRateLimit     = 60
+	syncRateWindowDur = time.Minute
+	maxSyncConcurrent = 8
+)
 
 func New(cfg Config) (*Agent, error) {
 	var backend xrayapi.Backend
@@ -113,6 +132,8 @@ func NewWithBackend(cfg Config, backend xrayapi.Backend) (*Agent, error) {
 		reconcileCh: make(chan struct{}, 1),
 		lastLogs:    map[string]time.Time{},
 		syncStatus:  map[int64]model.PeerSyncStatus{},
+		syncRate:    map[string]*syncRateWindow{},
+		syncSem:     make(chan struct{}, maxSyncConcurrent),
 	}
 	pubB64 := cfg.ControllerPublicKey
 	if pubB64 == "" {
@@ -506,6 +527,7 @@ func (a *Agent) updatePeerStatus(peer model.ConfigNode, fn func(*model.PeerSyncS
 	ps.Name = peer.Name
 	ps.APIURL = peer.APIURL
 	fn(&ps)
+	ps.LastError = clampErrorString(ps.LastError, 512)
 	a.syncStatus[peer.ID] = ps
 }
 
@@ -650,20 +672,111 @@ func (a *Agent) handlePutStatic(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, model.StaticResponse{Applied: true, Hash: req.Hash})
 }
 
+func clampErrorString(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) > max {
+		return string(r[:max]) + "..."
+	}
+	return s
+}
+
+func syncErrorSnippet(b []byte) string {
+	s := strings.TrimSpace(string(b))
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
+	return clampErrorString(s, maxSyncErrSnippet)
+}
+
+func syncRemoteIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+func (a *Agent) allowSyncRequest(r *http.Request) (bool, int) {
+	key := syncRemoteIP(r)
+	now := time.Now()
+	a.syncRateMu.Lock()
+	defer a.syncRateMu.Unlock()
+	if a.syncRate == nil {
+		a.syncRate = map[string]*syncRateWindow{}
+	}
+	if len(a.syncRate) > 4096 {
+		for k, w := range a.syncRate {
+			if now.Sub(w.windowStart) > syncRateWindowDur {
+				delete(a.syncRate, k)
+			}
+		}
+		for len(a.syncRate) > 4096 {
+			for k := range a.syncRate {
+				delete(a.syncRate, k)
+				break
+			}
+		}
+	}
+	w := a.syncRate[key]
+	if w == nil || now.Sub(w.windowStart) >= syncRateWindowDur {
+		w = &syncRateWindow{windowStart: now}
+		a.syncRate[key] = w
+	}
+	if w.count >= syncRateLimit {
+		retry := int((syncRateWindowDur - now.Sub(w.windowStart)).Seconds())
+		if retry < 1 {
+			retry = 1
+		}
+		return false, retry
+	}
+	w.count++
+	return true, 0
+}
+
 func (a *Agent) handleSync(w http.ResponseWriter, r *http.Request) {
 	if a.selfInactive() {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "node disabled"})
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	if ok, retry := a.allowSyncRequest(r); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "too many sync requests"})
+		return
+	}
+	if a.syncSem != nil {
+		select {
+		case a.syncSem <- struct{}{}:
+			defer func() { <-a.syncSem }()
+		default:
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "too many concurrent sync requests"})
+			return
+		}
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxSyncBodyBytes)
+	body, err := io.ReadAll(r.Body)
 	r.Body.Close()
 	if err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "sync body too large"})
+			return
+		}
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "bad request"})
 		return
 	}
 	var req model.SyncRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "bad request"})
+		return
+	}
+	if len(req.Ledger) > maxSyncEntries {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "too many ledger entries"})
 		return
 	}
 	selfID := a.nodeID()
@@ -1303,8 +1416,12 @@ func (a *Agent) syncPeers(ctx context.Context) {
 		resp.Body.Close()
 		cancel()
 		if resp.StatusCode != 200 || readErr != nil {
-			a.logThrottled("sync-"+strconv.FormatInt(peer.ID, 10), 30*time.Second, "agent: sync peer %d: status=%d read=%v body=%s", peer.ID, resp.StatusCode, readErr, strings.TrimSpace(string(rawResp)))
-			errText := fmt.Sprintf("status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(rawResp)))
+			snippet := syncErrorSnippet(rawResp)
+			a.logThrottled("sync-"+strconv.FormatInt(peer.ID, 10), 30*time.Second, "agent: sync peer %d: status=%d read=%v body=%s", peer.ID, resp.StatusCode, readErr, snippet)
+			errText := fmt.Sprintf("status=%d", resp.StatusCode)
+			if snippet != "" {
+				errText += " body=" + snippet
+			}
 			a.updatePeerStatus(peer, func(ps *model.PeerSyncStatus) { ps.OK = false; ps.LastError = errText })
 			continue
 		}

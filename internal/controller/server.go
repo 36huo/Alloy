@@ -38,6 +38,9 @@ type Server struct {
 
 	signingPriv ed25519.PrivateKey
 	signingPub  ed25519.PublicKey
+
+	loginMu       sync.Mutex
+	loginFailures map[string]*loginAttempt
 }
 
 type ctxKey string
@@ -204,15 +207,26 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	a, err := s.store.GetAdminByUsername(strings.TrimSpace(req.Username))
+	username := strings.TrimSpace(req.Username)
+	if blocked, retry := s.loginBlocked("admin", username); blocked {
+		writeTooManyAttempts(w, retry)
+		return
+	}
+	a, err := s.store.GetAdminByUsername(username)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if a == nil || !checkPassword(a.PasswordHash, req.Password) {
+	hash := ""
+	if a != nil {
+		hash = a.PasswordHash
+	}
+	if a == nil || !checkPasswordOrDummy(hash, req.Password) {
+		s.recordLoginFailure("admin", username)
 		writeErr(w, http.StatusUnauthorized, "管理员用户名或密码错误")
 		return
 	}
+	s.clearLoginFailures("admin", username)
 	token := randToken(32)
 	exp := time.Now().Add(7 * 24 * time.Hour).Unix()
 	if err := s.store.CreateSession(token, a.ID, exp); err != nil {

@@ -257,6 +257,19 @@ func TestEndToEndDistributed(t *testing.T) {
 		t.Fatalf("unknown token should get bare 403, got status=%d body=%q", unknownResp.StatusCode, unknownBody)
 	}
 
+	// Weak passwords are rejected; repeated failed logins are rate limited.
+	if code := api.do("POST", "/api/users", map[string]any{"username": "weakpw", "password": "1234567", "enabled": true}, nil); code != 400 {
+		t.Fatalf("short password should be rejected, got %d", code)
+	}
+	for i := 0; i < 10; i++ {
+		if code := api.do("POST", "/api/login", map[string]string{"username": "ghost-admin", "password": "wrong-password"}, nil); code != http.StatusUnauthorized {
+			t.Fatalf("failed login %d should be 401, got %d", i, code)
+		}
+	}
+	if code := api.do("POST", "/api/login", map[string]string{"username": "ghost-admin", "password": "wrong-password"}, nil); code != http.StatusTooManyRequests {
+		t.Fatalf("rate limited login should be 429, got %d", code)
+	}
+
 	// User self-service login.
 	uapi := newAPIClient(t, ts.URL)
 	if code := uapi.do("POST", "/api/user/login", map[string]string{"username": "bob", "password": "wrong"}, nil); code != http.StatusUnauthorized {

@@ -646,8 +646,8 @@ func validateUserReq(req *userRequest) error {
 	if req.ExpiresAt < 0 {
 		return fmt.Errorf("expires_at must be >= 0")
 	}
-	if req.Password != "" && (len(req.Password) < 6 || len(req.Password) > 128) {
-		return fmt.Errorf("password length must be 6..128")
+	if req.Password != "" && (len(req.Password) < 8 || len(req.Password) > 128) {
+		return fmt.Errorf("password length must be 8..128")
 	}
 	return nil
 }

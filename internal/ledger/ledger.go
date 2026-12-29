@@ -17,6 +17,10 @@ import (
 // arithmetic well away from overflow.
 const MaxCounterValue uint64 = 1 << 60
 
+// MaxEntriesPerOrigin bounds how many distinct ledger keys one node origin can
+// hold, limiting memory/state growth from excessive cycles or users.
+const MaxEntriesPerOrigin = 50000
+
 func saturatingAdd(a, b uint64) uint64 {
 	if a >= MaxCounterValue || b >= MaxCounterValue-a {
 		return MaxCounterValue
@@ -33,8 +37,24 @@ func validCycle(s string) bool {
 			return false
 		}
 	}
-	_, err := time.Parse("20060102", s)
-	return err == nil
+	t, err := time.Parse("20060102", s)
+	if err != nil {
+		return false
+	}
+	now := time.Now().UTC()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	if t.Before(today.AddDate(0, 0, -180)) || t.After(today.AddDate(0, 0, 31)) {
+		return false
+	}
+	return true
+}
+
+func countByOrigin(entries map[Key]model.CounterEntry) map[int64]int {
+	counts := make(map[int64]int)
+	for k := range entries {
+		counts[k.OriginID]++
+	}
+	return counts
 }
 
 // IsValidEntry reports whether a ledger entry is structurally valid and
@@ -87,15 +107,20 @@ func New() *Ledger {
 func (l *Ledger) Load(entries []model.CounterEntry) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	counts := countByOrigin(l.entries)
 	for _, e := range entries {
 		if !IsValidEntry(e) {
 			continue
 		}
 		k := keyOf(e)
 		cur, ok := l.entries[k]
+		if !ok && counts[e.OriginID] >= MaxEntriesPerOrigin {
+			continue
+		}
 		if !ok || e.Uplink > cur.Uplink || e.Downlink > cur.Downlink {
 			if !ok {
 				l.entries[k] = e
+				counts[e.OriginID]++
 			} else {
 				if e.Uplink > cur.Uplink {
 					cur.Uplink = e.Uplink
@@ -114,6 +139,7 @@ func (l *Ledger) Merge(entries []model.CounterEntry) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	changed := false
+	counts := countByOrigin(l.entries)
 	for _, e := range entries {
 		if !IsValidEntry(e) {
 			continue
@@ -121,7 +147,11 @@ func (l *Ledger) Merge(entries []model.CounterEntry) bool {
 		k := keyOf(e)
 		cur, ok := l.entries[k]
 		if !ok {
+			if counts[e.OriginID] >= MaxEntriesPerOrigin {
+				continue
+			}
 			l.entries[k] = e
+			counts[e.OriginID]++
 			changed = true
 			continue
 		}

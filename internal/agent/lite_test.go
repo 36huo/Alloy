@@ -108,7 +108,7 @@ func TestSyncRejectsForeignOriginAndSignsResponse(t *testing.T) {
 		body, _ := json.Marshal(model.SyncRequest{
 			NodeID: 2,
 			Ledger: []model.CounterEntry{{
-				OriginID: originID, Epoch: "e1", UserID: 1, Cycle: "20260101", Protocol: "reality", Uplink: 10, Downlink: 20,
+				OriginID: originID, Epoch: "e1", UserID: 1, Cycle: time.Now().UTC().Format("20060102"), Protocol: "reality", Uplink: 10, Downlink: 20,
 			}},
 		})
 		sig, err := model.SignSyncRequest(peerPriv, 2, body)

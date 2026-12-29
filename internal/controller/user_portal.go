@@ -7,8 +7,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"golang.org/x/crypto/bcrypt"
-
 	"alloy/internal/model"
 )
 
@@ -68,15 +66,26 @@ func (s *Server) handleUserLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	u, err := s.store.GetUserByUsername(strings.TrimSpace(req.Username))
+	username := strings.TrimSpace(req.Username)
+	if blocked, retry := s.loginBlocked("user", username); blocked {
+		writeTooManyAttempts(w, retry)
+		return
+	}
+	u, err := s.store.GetUserByUsername(username)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if u == nil || u.PasswordHash == "" || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
+	hash := ""
+	if u != nil {
+		hash = u.PasswordHash
+	}
+	if u == nil || !checkPasswordOrDummy(hash, req.Password) {
+		s.recordLoginFailure("user", username)
 		writeErr(w, http.StatusUnauthorized, "用户名或密码错误")
 		return
 	}
+	s.clearLoginFailures("user", username)
 	if !u.Enabled || (u.ExpiresAt > 0 && time.Now().Unix() > u.ExpiresAt) {
 		_ = s.store.DeleteUserSessions(u.ID)
 		writeErr(w, http.StatusForbidden, "账号已禁用或已到期")
