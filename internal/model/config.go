@@ -10,7 +10,17 @@ import (
 const (
 	configAlgorithm = "ed25519"
 	staticAlgorithm = "ed25519"
+
+	configSignDomain = "alloy-config-v1\n"
+	staticSignDomain = "alloy-static-v1\n"
 )
+
+func domainSignedBytes(domain string, payload []byte) []byte {
+	out := make([]byte, 0, len(domain)+len(payload))
+	out = append(out, domain...)
+	out = append(out, payload...)
+	return out
+}
 
 // SignConfig signs a versioned config payload with the controller's Ed25519 private key.
 func SignConfig(priv ed25519.PrivateKey, payload ConfigPayload) (SignedConfig, error) {
@@ -21,7 +31,7 @@ func SignConfig(priv ed25519.PrivateKey, payload ConfigPayload) (SignedConfig, e
 	if err != nil {
 		return SignedConfig{}, err
 	}
-	sig := ed25519.Sign(priv, b)
+	sig := ed25519.Sign(priv, domainSignedBytes(configSignDomain, b))
 	return SignedConfig{
 		Version:   payload.Version,
 		Algorithm: configAlgorithm,
@@ -32,6 +42,17 @@ func SignConfig(priv ed25519.PrivateKey, payload ConfigPayload) (SignedConfig, e
 
 // VerifyConfig verifies an Ed25519-signed config envelope and returns the decoded payload.
 func VerifyConfig(pub ed25519.PublicKey, sc SignedConfig) (*ConfigPayload, error) {
+	return verifyConfig(pub, sc, configSignDomain)
+}
+
+// VerifyConfigLegacy accepts only the old undomained signature format, for
+// migrating a locally cached config state written by an older Controller.
+// It must not be used for HTTP config updates.
+func VerifyConfigLegacy(pub ed25519.PublicKey, sc SignedConfig) (*ConfigPayload, error) {
+	return verifyConfig(pub, sc, "")
+}
+
+func verifyConfig(pub ed25519.PublicKey, sc SignedConfig, domain string) (*ConfigPayload, error) {
 	if len(pub) != ed25519.PublicKeySize {
 		return nil, fmt.Errorf("invalid controller public key")
 	}
@@ -45,7 +66,11 @@ func VerifyConfig(pub ed25519.PublicKey, sc SignedConfig) (*ConfigPayload, error
 	if err != nil || len(sig) != ed25519.SignatureSize {
 		return nil, fmt.Errorf("invalid config signature encoding")
 	}
-	if !ed25519.Verify(pub, sc.Payload, sig) {
+	signed := sc.Payload
+	if domain != "" {
+		signed = domainSignedBytes(domain, sc.Payload)
+	}
+	if !ed25519.Verify(pub, signed, sig) {
 		return nil, fmt.Errorf("config signature mismatch")
 	}
 	var p ConfigPayload
@@ -90,7 +115,7 @@ func SignStatic(priv ed25519.PrivateKey, req *StaticRequest) error {
 		return err
 	}
 	req.Algorithm = staticAlgorithm
-	req.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, b))
+	req.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, domainSignedBytes(staticSignDomain, b)))
 	return nil
 }
 
@@ -113,7 +138,7 @@ func VerifyStatic(pub ed25519.PublicKey, req StaticRequest) error {
 	if err != nil {
 		return err
 	}
-	if !ed25519.Verify(pub, b, sig) {
+	if !ed25519.Verify(pub, domainSignedBytes(staticSignDomain, b), sig) {
 		return fmt.Errorf("static signature mismatch")
 	}
 	return nil

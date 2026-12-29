@@ -142,3 +142,48 @@ func TestAcceptSignedConfigRollsBackOnPersistFailure(t *testing.T) {
 		t.Fatalf("config was not rolled back after persist failure: %+v", curCfg)
 	}
 }
+
+func TestRevocationConfigNodeBinding(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultConfig()
+	cfg.StateDir = t.TempDir()
+	cfg.APIToken = "token-123456"
+	cfg.ClusterSecret = "secret-123456"
+	cfg.NodeID = 1
+	cfg.ControllerPublicKey = model.EncodePublicKey(pub)
+	a, err := NewWithBackend(cfg, xrayapi.NewMock(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(version, revokeID int64) model.SignedConfig {
+		payload := model.ConfigPayload{
+			Version:      version,
+			RevokeNodeID: revokeID,
+			Settings:     model.ConfigSettings{DefaultResetDay: 1, Timezone: "UTC"},
+			Users:        []model.ConfigUser{},
+			Nodes:        []model.ConfigNode{},
+		}
+		sc, err := model.SignConfig(priv, payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sc
+	}
+	// Revocation for another node must be rejected.
+	if updated, err := a.acceptSignedConfig(mk(2, 99)); err == nil || updated {
+		t.Fatalf("revocation for another node should be rejected: updated=%v err=%v", updated, err)
+	}
+	if a.cfgPayload != nil {
+		t.Fatal("rejected revocation must not change config")
+	}
+	// Revocation for this node is accepted.
+	if updated, err := a.acceptSignedConfig(mk(2, 1)); err != nil || !updated {
+		t.Fatalf("own revocation rejected: updated=%v err=%v", updated, err)
+	}
+	if !a.selfInactive() {
+		t.Fatal("node should be inactive after own revocation config")
+	}
+}

@@ -173,7 +173,7 @@ func (s *Server) pollDisabledNode(ctx context.Context, node *model.Node, sc mode
 		return
 	}
 	if h.ConfigVersion < sc.Version {
-		rev, err := s.buildRevocationConfig(sc.Version)
+		rev, err := s.buildRevocationConfig(sc.Version, node.ID)
 		if err != nil {
 			s.logThrottled("config-revoke-"+itoa(node.ID), 60*time.Second, "controller: build revocation config for disabled node %d: %v", node.ID, err)
 			return
@@ -181,8 +181,8 @@ func (s *Server) pollDisabledNode(ctx context.Context, node *model.Node, sc mode
 		var pr model.PutConfigResponse
 		if _, err := s.nodeRequest(ctx, node, http.MethodPut, "/v1/config", rev, &pr); err != nil {
 			s.logThrottled("config-push-disabled-"+itoa(node.ID), 60*time.Second, "controller: push disabled config node %d: %v", node.ID, err)
-		} else if pr.AppliedVersion < sc.Version {
-			s.logThrottled("config-push-disabled-verify-"+itoa(node.ID), 60*time.Second, "controller: disabled node %d did not apply revocation config (applied=%d want=%d)", node.ID, pr.AppliedVersion, sc.Version)
+		} else if !pr.Updated || pr.AppliedVersion < sc.Version {
+			s.logThrottled("config-push-disabled-verify-"+itoa(node.ID), 60*time.Second, "controller: disabled node %d did not apply revocation config (updated=%v applied=%d want=%d)", node.ID, pr.Updated, pr.AppliedVersion, sc.Version)
 		}
 	}
 }

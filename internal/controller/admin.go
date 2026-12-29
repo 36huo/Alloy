@@ -444,15 +444,15 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 	revVersion := s.store.ConfigVersion()
 	pushErr := error(nil)
 	if strings.TrimSpace(n.APIURL) != "" {
-		rev, err := s.buildRevocationConfig(revVersion)
+		rev, err := s.buildRevocationConfig(revVersion, n.ID)
 		if err != nil {
 			pushErr = err
 		} else {
 			var pr model.PutConfigResponse
 			if _, err := s.nodeRequest(r.Context(), n, http.MethodPut, "/v1/config", rev, &pr); err != nil {
 				pushErr = err
-			} else if pr.AppliedVersion < revVersion {
-				pushErr = fmt.Errorf("revocation config not applied (applied=%d want=%d)", pr.AppliedVersion, revVersion)
+			} else if !pr.Updated || pr.AppliedVersion < revVersion {
+				pushErr = fmt.Errorf("revocation config not applied (updated=%v applied=%d want=%d)", pr.Updated, pr.AppliedVersion, revVersion)
 			}
 		}
 	}

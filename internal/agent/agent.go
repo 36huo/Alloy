@@ -120,6 +120,12 @@ func NewWithBackend(cfg Config, backend xrayapi.Backend) (*Agent, error) {
 		} else if p, err := model.VerifyConfig(a.controllerPub, *st.Config); err == nil {
 			a.ownedConfig = st.Config
 			a.cfgPayload = p
+		} else if p, legacyErr := model.VerifyConfigLegacy(a.controllerPub, *st.Config); legacyErr == nil {
+			// Migration path: keep serving the last config cached by an older
+			// Controller until a new domain-separated config is pushed.
+			log.Printf("agent: loaded legacy cached config version %d", p.Version)
+			a.ownedConfig = st.Config
+			a.cfgPayload = p
 		} else {
 			log.Printf("agent: cached config signature invalid: %v", err)
 		}
@@ -515,6 +521,9 @@ func (a *Agent) acceptSignedConfig(sc model.SignedConfig) (bool, error) {
 	payload, err := model.VerifyConfig(pub, sc)
 	if err != nil {
 		return false, err
+	}
+	if payload.RevokeNodeID != 0 && payload.RevokeNodeID != a.nodeID() {
+		return false, fmt.Errorf("revocation config targets node %d, not this node", payload.RevokeNodeID)
 	}
 	a.mu.Lock()
 	cur := int64(0)

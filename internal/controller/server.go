@@ -303,13 +303,14 @@ func (s *Server) buildSignedConfig() (model.SignedConfig, *model.ConfigPayload, 
 // buildRevocationConfig builds a signed per-node revocation payload with no
 // users and no peer nodes. It works with both current and older agents (empty
 // users => remove all users; empty nodes => stop peer sync).
-func (s *Server) buildRevocationConfig(version int64) (model.SignedConfig, error) {
+func (s *Server) buildRevocationConfig(version, nodeID int64) (model.SignedConfig, error) {
 	tz, _ := s.store.GetSetting("timezone")
 	if tz == "" {
 		tz = "Asia/Shanghai"
 	}
 	payload := model.ConfigPayload{
-		Version: version,
+		Version:      version,
+		RevokeNodeID: nodeID,
 		Settings: model.ConfigSettings{
 			DefaultResetDay: s.store.DefaultResetDay(),
 			Timezone:        tz,

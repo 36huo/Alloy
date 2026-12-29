@@ -2,6 +2,8 @@ package model
 
 import (
 	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
 	"testing"
 )
 
@@ -77,5 +79,68 @@ func TestSignVerifyStatic(t *testing.T) {
 	otherPub, _, _ := ed25519.GenerateKey(nil)
 	if err := VerifyStatic(otherPub, req); err == nil {
 		t.Fatal("expected wrong key failure")
+	}
+}
+
+func TestStaticAndConfigSignaturesDomainSeparated(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A valid static signature must not verify as a config envelope.
+	sreq := StaticRequest{
+		Version: 5,
+		Hash:    "h",
+		Files:   []StaticFile{{Path: "/a", Content: "x", Mode: "0644"}},
+	}
+	if err := SignStatic(priv, &sreq); err != nil {
+		t.Fatal(err)
+	}
+	staticBytes, err := staticPayloadBytes(sreq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confused := SignedConfig{
+		Version:   sreq.Version,
+		Algorithm: "ed25519",
+		Payload:   staticBytes,
+		Signature: sreq.Signature,
+	}
+	if _, err := VerifyConfig(pub, confused); err == nil {
+		t.Fatal("static signature must not verify as config")
+	}
+	// A valid config signature must not verify as a static request.
+	payload := ConfigPayload{
+		Version:  6,
+		Settings: ConfigSettings{DefaultResetDay: 1, Timezone: "UTC"},
+	}
+	sc, err := SignConfig(priv, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badStatic := StaticRequest{
+		Version:   sc.Version,
+		Hash:      "h",
+		Files:     []StaticFile{{Path: "/a", Content: "x", Mode: "0644"}},
+		Algorithm: "ed25519",
+		Signature: sc.Signature,
+	}
+	if err := VerifyStatic(pub, badStatic); err == nil {
+		t.Fatal("config signature must not verify as static")
+	}
+	// Legacy cached config (undomained signature) is accepted only by the
+	// explicit migration verifier, not by VerifyConfig.
+	raw, _ := json.Marshal(payload)
+	legacy := SignedConfig{
+		Version:   payload.Version,
+		Algorithm: "ed25519",
+		Payload:   raw,
+		Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(priv, raw)),
+	}
+	if _, err := VerifyConfig(pub, legacy); err == nil {
+		t.Fatal("legacy undomained signature should fail VerifyConfig")
+	}
+	if p, err := VerifyConfigLegacy(pub, legacy); err != nil || p.Version != payload.Version {
+		t.Fatalf("legacy cached config rejected: %v", err)
 	}
 }

@@ -264,10 +264,11 @@ type ConfigNode struct {
 }
 
 type ConfigPayload struct {
-	Version  int64          `json:"version"`
-	Settings ConfigSettings `json:"settings"`
-	Users    []ConfigUser   `json:"users"`
-	Nodes    []ConfigNode   `json:"nodes"`
+	Version      int64          `json:"version"`
+	RevokeNodeID int64          `json:"revoke_node_id,omitempty"`
+	Settings     ConfigSettings `json:"settings"`
+	Users        []ConfigUser   `json:"users"`
+	Nodes        []ConfigNode   `json:"nodes"`
 }
 
 type SignedConfig struct {
