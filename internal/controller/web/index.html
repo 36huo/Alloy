@@ -164,6 +164,7 @@ pre.code{background:#0f1d1a;color:#d7e6e2;padding:12px;font-family:var(--mono);f
       <button data-view="overview"><span class="ico">◈</span>概览</button>
       <button data-view="nodes"><span class="ico">⬡</span>节点</button>
       <button data-view="users"><span class="ico">◉</span>用户</button>
+      <button data-view="daily"><span class="ico">▦</span>每日统计</button>
       <button data-view="templates"><span class="ico">▤</span>模板</button>
       <button data-view="settings"><span class="ico">⚙</span>设置</button>
     </nav>
@@ -275,7 +276,7 @@ function closeModal(){ $('#modal-root').innerHTML = ''; }
 function setView(view){
   state.view = view;
   $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
-  const titles = {overview:'概览', nodes:'节点', users:'用户', templates:'订阅模板', settings:'设置'};
+  const titles = {overview:'概览', nodes:'节点', users:'用户', daily:'每日统计', templates:'订阅模板', settings:'设置'};
   $('#page-title').textContent = titles[view] || 'Alloy';
   render();
 }
@@ -290,6 +291,7 @@ async function render(quiet = false){
     if (v === 'overview') await renderOverview(root);
     else if (v === 'nodes') await renderNodes(root);
     else if (v === 'users') await renderUsers(root);
+    else if (v === 'daily') await renderDaily(root);
     else if (v === 'templates') await renderTemplates(root);
     else if (v === 'settings') await renderSettings(root);
     const now = new Date();
@@ -861,6 +863,56 @@ async function openUserDetail(id){
   } catch(e){ toast(e.message, true); }
 }
 
+/* ---------- daily stats ---------- */
+let dailyDays = 30;
+async function renderDaily(root){
+  const d = await api('/api/stats/daily?days=' + dailyDays);
+  const dayRows = (d.days || []).slice().reverse().map(x => `<tr>
+    <td class="mono small">${esc(x.day)}</td>
+    <td class="mono">↓ ${fmtBytes(x.user_downlink)} / ↑ ${fmtBytes(x.user_uplink)}</td>
+    <td class="mono"><strong>${fmtBytes(x.user_total)}</strong></td>
+    <td class="mono">↓ ${fmtBytes(x.nic_rx)} / ↑ ${fmtBytes(x.nic_tx)}</td>
+    <td class="mono"><strong>${fmtBytes(x.nic_total)}</strong></td>
+  </tr>`).join('');
+  const userRows = (d.users || []).map(x => `<tr>
+    <td class="mono small">${esc(x.day)}</td>
+    <td><strong>${esc(x.username || ('#' + x.user_id))}</strong> <span class="muted small">#${x.user_id}</span></td>
+    <td class="mono">↓ ${fmtBytes(x.downlink)}</td>
+    <td class="mono">↑ ${fmtBytes(x.uplink)}</td>
+    <td class="mono"><strong>${fmtBytes((x.uplink||0)+(x.downlink||0))}</strong></td>
+  </tr>`).join('') || `<tr><td colspan="5" class="muted">暂无每日用户流量</td></tr>`;
+  const nodeRows = (d.nodes || []).map(x => `<tr>
+    <td class="mono small">${esc(x.day)}</td>
+    <td><strong>${esc(x.node_name || ('node-' + x.node_id))}</strong> <span class="muted small">#${x.node_id}</span></td>
+    <td class="mono">↓ ${fmtBytes(x.rx)}</td>
+    <td class="mono">↑ ${fmtBytes(x.tx)}</td>
+    <td class="mono"><strong>${fmtBytes((x.rx||0)+(x.tx||0))}</strong></td>
+  </tr>`).join('') || `<tr><td colspan="5" class="muted">暂无每日网卡流量</td></tr>`;
+  root.innerHTML = `
+    <div class="toolbar">
+      <div class="sub">按东八区 CST 自然日统计；用户流量来自账本增量（含节点倍率），网卡流量来自各节点供应商周期累计计数差分。</div>
+      <div class="actions">
+        ${[7,30,90,180].map(n => `<button class="btn ${dailyDays===n?'':'secondary'} small" data-days="${n}">${n} 天</button>`).join('')}
+      </div>
+    </div>
+    <div class="section-head"><h2>每日汇总（${esc(d.start_day)} ~ ${esc(d.end_day)}）</h2></div>
+    <div class="panel table-wrap"><table>
+      <thead><tr><th>日期（CST）</th><th>用户流量（下 / 上）</th><th>用户合计</th><th>网卡流量（下 / 上）</th><th>网卡合计</th></tr></thead>
+      <tbody>${dayRows}</tbody>
+    </table></div>
+    <div class="section-head"><h2>每日各用户流量</h2></div>
+    <div class="panel table-wrap"><table>
+      <thead><tr><th>日期（CST）</th><th>用户</th><th>下行</th><th>上行</th><th>合计</th></tr></thead>
+      <tbody>${userRows}</tbody>
+    </table></div>
+    <div class="section-head"><h2>每日各 VPS 网卡流量</h2></div>
+    <div class="panel table-wrap"><table>
+      <thead><tr><th>日期（CST）</th><th>节点</th><th>下行 (rx)</th><th>上行 (tx)</th><th>合计</th></tr></thead>
+      <tbody>${nodeRows}</tbody>
+    </table></div>`;
+  $$('[data-days]', root).forEach(b => b.onclick = () => { dailyDays = Number(b.dataset.days); render(); });
+}
+
 /* ---------- subscription templates ---------- */
 async function renderTemplates(root){
   const d = await api('/api/templates');
@@ -964,7 +1016,7 @@ setInterval(() => {
 $$('#nav button').forEach(b => b.onclick = () => { location.hash = '#/' + b.dataset.view; });
 window.addEventListener('hashchange', () => {
   const v = (location.hash || '#/overview').replace('#/','') || 'overview';
-  if (['overview','nodes','users','templates','settings'].includes(v)) setView(v);
+  if (['overview','nodes','users','daily','templates','settings'].includes(v)) setView(v);
 });
 window.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
@@ -974,7 +1026,7 @@ window.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); 
     state.me = me; $('#who-username').textContent = me.username; $('#side-version').textContent = 'v' + (me.version||'dev');
     showApp();
     const v = (location.hash || '#/overview').replace('#/','') || 'overview';
-    setView(['overview','nodes','users','templates','settings'].includes(v) ? v : 'overview');
+    setView(['overview','nodes','users','daily','templates','settings'].includes(v) ? v : 'overview');
   } catch(e){ showLogin(); }
 })();
 </script>

@@ -212,6 +212,19 @@ func TestEndToEndDistributed(t *testing.T) {
 		return len(r) == 2 && len(s) == 2
 	})
 
+	// Daily usage is recorded from ledger deltas against persisted high-water marks.
+	waitFor(t, 5*time.Second, "daily user usage recorded", func() bool {
+		var d struct {
+			Days []struct {
+				UserTotal int64 `json:"user_total"`
+			} `json:"days"`
+		}
+		if api.do("GET", "/api/stats/daily?days=1", nil, &d) != 200 {
+			return false
+		}
+		return len(d.Days) == 1 && d.Days[0].UserTotal > 0
+	})
+
 	// Controller records the agent's per-node sync public key from health.
 	waitFor(t, 3*time.Second, "controller records sync public key", func() bool {
 		var nv struct {

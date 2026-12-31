@@ -167,6 +167,38 @@ func (s *Store) migrate() error {
 			user_id INTEGER NOT NULL,
 			expires_at INTEGER NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS daily_user_usage (
+			day TEXT NOT NULL,
+			user_id INTEGER NOT NULL,
+			username TEXT NOT NULL DEFAULT '',
+			uplink INTEGER NOT NULL DEFAULT 0,
+			downlink INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (day, user_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS daily_node_nic (
+			day TEXT NOT NULL,
+			node_id INTEGER NOT NULL,
+			node_name TEXT NOT NULL DEFAULT '',
+			rx INTEGER NOT NULL DEFAULT 0,
+			tx INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (day, node_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS ledger_highwater (
+			origin_id INTEGER NOT NULL,
+			epoch TEXT NOT NULL,
+			user_id INTEGER NOT NULL,
+			cycle TEXT NOT NULL,
+			protocol TEXT NOT NULL,
+			uplink INTEGER NOT NULL DEFAULT 0,
+			downlink INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (origin_id, epoch, user_id, cycle, protocol)
+		)`,
+		`CREATE TABLE IF NOT EXISTS node_nic_highwater (
+			node_id INTEGER PRIMARY KEY,
+			cycle TEXT NOT NULL DEFAULT '',
+			rx INTEGER NOT NULL DEFAULT 0,
+			tx INTEGER NOT NULL DEFAULT 0
+		)`,
 		`CREATE TABLE IF NOT EXISTS node_status (
 			node_id INTEGER PRIMARY KEY,
 			last_seen INTEGER NOT NULL DEFAULT 0,

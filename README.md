@@ -108,6 +108,8 @@ curl -fsSL https://github.com/36huo/Alloy/releases/latest/download/deploy-agent-
 
 然后在 Controller 添加节点时选择 `Lite / VLESS+WS`，填写 TLS SNI、WebSocket path/Host 和脚本输出的 API Token。
 
+Controller 面板“每日统计”按东八区 CST 自然日展示用户每日流量和各 VPS 每日网卡流量。
+
 节点升级到 `v0.3.3+` 后，可以在 Controller 节点列表点击“升级 Agent”远程升级（Controller 签名指令 + SHA256 校验 + 自动回滚）；旧 Agent 首次仍需手动执行一次部署脚本。
 
 部署说明见 [docs/DEPLOY.md](docs/DEPLOY.md)。

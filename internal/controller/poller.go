@@ -60,7 +60,11 @@ func (s *Server) pollAll(ctx context.Context) {
 		}(n)
 	}
 	wg.Wait()
-	cutoff := time.Now().AddDate(0, 0, -90).Format("20060102")
+	now := time.Now()
+	if err := s.store.RecordDailyLedger(now, s.usage.Snapshot()); err != nil {
+		log.Printf("controller: record daily usage: %v", err)
+	}
+	cutoff := now.AddDate(0, 0, -90).Format("20060102")
 	s.usage.PruneBefore(cutoff)
 }
 
@@ -176,6 +180,9 @@ func (s *Server) pollDisabledNode(ctx context.Context, node *model.Node, sc mode
 		s.logThrottled("poll-disabled-"+itoa(node.ID), 60*time.Second, "controller: disabled node %d (%s) unreachable: %v", node.ID, node.Name, err)
 		return
 	}
+	if err := s.store.RecordNodeNIC(time.Now(), node.ID, node.Name, h.NodeQuotaCycle, h.NodeQuotaRx, h.NodeQuotaTx); err != nil {
+		s.logThrottled("daily-nic-"+itoa(node.ID), 60*time.Second, "controller: record daily NIC node %d: %v", node.ID, err)
+	}
 	if h.ConfigVersion < sc.Version {
 		rev, err := s.buildRevocationConfig(sc.Version, node.ID)
 		if err != nil {
@@ -197,10 +204,14 @@ func (s *Server) pollNode(ctx context.Context, node *model.Node, sc model.Signed
 		s.logThrottled("poll-"+itoa(node.ID), 60*time.Second, "controller: node %d (%s) unreachable: %v", node.ID, node.Name, err)
 		return
 	}
-	now := time.Now().Unix()
+	nowTime := time.Now()
+	now := nowTime.Unix()
 	appliedVer := h.ConfigVersion
 	staticHash := h.StaticHash
 	msg := h.Message
+	if err := s.store.RecordNodeNIC(nowTime, node.ID, node.Name, h.NodeQuotaCycle, h.NodeQuotaRx, h.NodeQuotaTx); err != nil {
+		s.logThrottled("daily-nic-"+itoa(node.ID), 60*time.Second, "controller: record daily NIC node %d: %v", node.ID, err)
+	}
 	if key := strings.TrimSpace(h.SyncPublicKey); key != "" && key != node.SyncPublicKey {
 		if _, err := model.DecodePublicKey(key); err == nil {
 			if err := s.store.UpdateNodeSyncPublicKey(node.ID, key); err == nil {
