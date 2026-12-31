@@ -298,15 +298,27 @@ KEEP_AGENT_CFG=0
 LISTEN_EFFECTIVE="$LISTEN"
 if [[ -s /etc/alloy/agent.json && "$FORCE" -eq 0 ]]; then
   KEEP_AGENT_CFG=1
-  LISTEN_EFFECTIVE="$(python3 - /etc/alloy/agent.json <<'PY' 2>/dev/null || true
+  LISTEN_EFFECTIVE="$(python3 - /etc/alloy/agent.json "$USE_TLS" <<'PY' 2>/dev/null || true
 import json, sys
 try:
     path = sys.argv[1]
+    use_tls = sys.argv[2] == "1"
     cfg = json.load(open(path))
+    changed = False
     # Migrate the old 10s default to the slower 2m peer-sync cadence without
     # rotating tokens or other local settings.
     if cfg.get("sync_interval") == "10s":
         cfg["sync_interval"] = "2m"
+        changed = True
+    # In HTTPS/Caddy deployments Agent should only listen on loopback.
+    if use_tls:
+        listen = str(cfg.get("listen", ""))
+        if ":" in listen:
+            host, port = listen.rsplit(":", 1)
+            if host.strip("[]") in ("", "0.0.0.0", "::") and port:
+                cfg["listen"] = "127.0.0.1:" + port
+                changed = True
+    if changed:
         with open(path, "w") as f:
             json.dump(cfg, f, indent=2)
             f.write("\n")
@@ -396,7 +408,7 @@ PY
 import json, sys
 cfg = {
     "api_token": sys.argv[2],
-    "listen": sys.argv[3] or "0.0.0.0:8848",
+    "listen": sys.argv[3] or "127.0.0.1:8848",
     "state_dir": "/var/lib/alloy",
     "xray_api": "127.0.0.1:10085",
     "reconcile_interval": "5s",

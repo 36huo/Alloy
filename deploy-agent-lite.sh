@@ -97,6 +97,12 @@ if xray_set and xray_api:
     cfg["xray_api"] = xray_api
 if listen_set and listen:
     cfg["listen"] = listen
+elif not listen_set:
+    cur = str(cfg.get("listen", ""))
+    if ":" in cur:
+        host, port = cur.rsplit(":", 1)
+        if host.strip("[]") in ("", "0.0.0.0", "::") and port:
+            cfg["listen"] = "127.0.0.1:" + port
 if state_set and state_dir:
     cfg["state_dir"] = state_dir
 cfg["manage_static"] = False

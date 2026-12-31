@@ -66,7 +66,7 @@ type fileConfig struct {
 
 func DefaultConfig() Config {
 	return Config{
-		Listen:            ":8848",
+		Listen:            "127.0.0.1:8848",
 		StateDir:          "/var/lib/alloy",
 		XrayAPI:           "127.0.0.1:10085",
 		ReconcileInterval: 5 * time.Second,

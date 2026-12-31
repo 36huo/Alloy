@@ -687,7 +687,7 @@ func (s *Server) handleNodeBundle(w http.ResponseWriter, r *http.Request) {
 		"agent_config": map[string]any{
 			"node_id":             node.ID,
 			"api_token":           node.APIToken,
-			"listen":              "0.0.0.0:8848",
+			"listen":              "127.0.0.1:8848",
 			"state_dir":           "/var/lib/alloy",
 			"xray_api":            "127.0.0.1:10085",
 			"reconcile_interval":  "5s",
